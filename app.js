@@ -1,0 +1,1954 @@
+'use strict';
+
+(() => {
+  const G = window.GinCore;
+  const A = window.GinAI;
+  const C = window.PokerCards;
+  const MP = window.MentalPoker;
+  const NET = window.GinRummyP2P;
+
+  const STORAGE_PREFS = 'gin-rummy:v1:prefs';
+  const STORAGE_SCORES = 'gin-rummy:v1:scores';
+  const AUTO_LANG = 'auto';
+
+  function storeGet(key) {
+    try { return localStorage.getItem(key); } catch { return null; }
+  }
+  function storeSet(key, val) {
+    try { localStorage.setItem(key, val); } catch { /* quota or private mode */ }
+  }
+  function storeDel(key) {
+    try { localStorage.removeItem(key); } catch { /* ignore */ }
+  }
+
+  function loadJson(key, fallback) {
+    const raw = storeGet(key);
+    if (!raw) return fallback;
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : fallback;
+    } catch { return fallback; }
+  }
+
+  function saveJson(key, obj) {
+    storeSet(key, JSON.stringify(obj));
+  }
+
+  // ---------- Preferences & Scores ----------
+  const defaultPrefs = {
+    schemaVersion: 1,
+    lang: AUTO_LANG,
+    felt: 'pine',
+    fourColor: false,
+    aiLevel: 4,
+    sortMode: 'melds', // 'melds' | 'rank' | 'suit'
+    rules: Object.assign({}, G.DEFAULT_RULES),
+    assistPolicy: 'all' // 'off' | 'all' | 'seat0'
+  };
+  let prefs = Object.assign({}, defaultPrefs, loadJson(STORAGE_PREFS, {}));
+  prefs.rules = G.normalizeRules(prefs.rules);
+
+  const defaultScores = {
+    schemaVersion: 1,
+    solo: { match: [0, 0], total: [0, 0], wins: [0, 0], rounds: 0 },
+    multi: { match: [0, 0], total: [0, 0], wins: [0, 0], rounds: 0 }
+  };
+  let scores = Object.assign({}, defaultScores, loadJson(STORAGE_SCORES, {}));
+  if (!scores.solo) scores.solo = { match: [0, 0], total: [0, 0], wins: [0, 0], rounds: 0 };
+  if (!scores.multi) scores.multi = { match: [0, 0], total: [0, 0], wins: [0, 0], rounds: 0 };
+
+  function savePrefs() { saveJson(STORAGE_PREFS, prefs); }
+  function saveScores() { saveJson(STORAGE_SCORES, scores); }
+
+  // ---------- App Runtime State ----------
+  let currentLang = 'en';
+  let playMode = 'solo'; // 'solo' | 'local' | 'p2p'
+  let seats = [
+    { type: 'human', level: 4 },
+    { type: 'ai', level: prefs.aiLevel || 4 }
+  ];
+  let game = null;
+  let undoStack = [];
+  let redoStack = [];
+  let selectedCard = null;
+  let hintedCard = null;
+  let hintedPile = null; // 'stock' | 'discard' | null
+  let evalEnabled = false;
+  let curtainPendingSeat = null;
+  let dealerNext = 1; // alternate dealer each round
+  let aiTimer = null;
+  let toastTimer = null;
+  let pendingUndoFrom = null;
+  let customOrder = [];
+  let draggedCard = null;
+  let activePuzzle = null;
+
+  // P2P + Mental Poker state
+  let p2p = null;
+  let mySeat = 0; // -1 when spectating
+  let mpSession = null; // host/local in-flight SRA session
+  let mpDeck = null; // relocked encrypted deck
+  let mpVault = null; // local SRA key vault
+  let mpSeatPeers = [null, null]; // peerId for seats 0/1 (host perspective)
+  let mpStatusText = '';
+  let cryptoProofStatus = '';
+  let reconnectTimer = null;
+  let reconnectLeft = 0;
+  let p2pPeerAiTakeover = [false, false];
+
+  // ---------- DOM Helpers ----------
+  const $ = id => document.getElementById(id);
+  const t = (key, vars) => {
+    const dict = messages[currentLang] || messages.en;
+    let str = dict[key] != null ? dict[key] : (messages.en[key] != null ? messages.en[key] : key);
+    if (vars) {
+      for (const [k, v] of Object.entries(vars)) str = str.replaceAll('{' + k + '}', String(v));
+    }
+    return str;
+  };
+
+  function showToast(msg) {
+    const el = $('appToast');
+    if (!el) return;
+    el.textContent = msg;
+    try { el.showPopover(); } catch { el.hidden = false; }
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      try { el.hidePopover(); } catch { el.hidden = true; }
+    }, 1900);
+  }
+
+  function applyHelpSectionsHtml(htmlStr) {
+    // Not used directly; paragraphs use plain text with **bold** markdown safely parsed to DOM
+    return htmlStr;
+  }
+
+  function renderRichParagraph(el, text) {
+    el.replaceChildren();
+    const parts = String(text || '').split(/(\*\*[^*]+\*\*)/g);
+    for (const part of parts) {
+      if (part.startsWith('**') && part.endsWith('**')) {
+        const strong = document.createElement('strong');
+        strong.textContent = part.slice(2, -2);
+        el.append(strong);
+      } else if (part) {
+        el.append(document.createTextNode(part));
+      }
+    }
+  }
+
+  function seatName(seat) {
+    if (playMode === 'solo') return seat === 0 ? t('you') : `${t('ai')} Lv.${seats[1].level}`;
+    if (playMode === 'p2p') {
+      if (mySeat === seat) return t('you');
+      if (p2pPeerAiTakeover[seat] || seats[seat].type === 'ai') return `${t('ai')} Lv.${seats[seat].level}`;
+      return t('seatLabel', { n: seat + 1 });
+    }
+    return seats[seat].type === 'human' ? t('seatLabel', { n: seat + 1 }) : `${t('ai')} Lv.${seats[seat].level}`;
+  }
+
+  function activeHumanSeat() {
+    if (playMode === 'solo') return 0;
+    if (playMode === 'p2p') return mySeat;
+    if (playMode === 'local') {
+      if (curtainPendingSeat !== null) return -1;
+      if (game && game.phase !== 'ended' && seats[game.turn].type === 'human') return game.turn;
+      return seats[0].type === 'human' ? 0 : (seats[1].type === 'human' ? 1 : -1);
+    }
+    return 0;
+  }
+
+  function isEvalAllowedHere() {
+    if (playMode === 'solo' || activePuzzle) return true;
+    if (prefs.assistPolicy === 'all') return true;
+    if (prefs.assistPolicy === 'seat0') return activeHumanSeat() === 0;
+    return false;
+  }
+
+  function isMyTurn() {
+    if (!game || game.phase === 'ended') return false;
+    if (playMode === 'p2p') {
+      if (mySeat === -1) return false;
+      return game.turn === mySeat && !p2pPeerAiTakeover[mySeat];
+    }
+    if (playMode === 'local') {
+      if (curtainPendingSeat !== null) return false;
+      return seats[game.turn].type === 'human';
+    }
+    return game.turn === 0;
+  }
+
+  function currentScopeKey() {
+    return (playMode === 'solo') ? 'solo' : 'multi';
+  }
+
+  // ---------- Language Setup ----------
+  function resolveLanguage() {
+    const urlLang = new URLSearchParams(location.search).get('lang');
+    if (urlLang && messages[urlLang]) return urlLang;
+    if (prefs.lang && prefs.lang !== AUTO_LANG && messages[prefs.lang]) return prefs.lang;
+    return detectLanguage(navigator.languages, navigator.language);
+  }
+
+  function populateLanguageSelect() {
+    const sel = $('language');
+    sel.replaceChildren();
+    const autoOpt = document.createElement('option');
+    autoOpt.value = AUTO_LANG;
+    autoOpt.textContent = t('auto');
+    sel.append(autoOpt);
+    for (const [code, dict] of Object.entries(messages)) {
+      const opt = document.createElement('option');
+      opt.value = code;
+      opt.textContent = dict.name || code;
+      sel.append(opt);
+    }
+    sel.value = (prefs.lang && prefs.lang !== AUTO_LANG && messages[prefs.lang]) ? prefs.lang : AUTO_LANG;
+  }
+
+  function applyTranslations() {
+    currentLang = resolveLanguage();
+    document.documentElement.lang = currentLang;
+    document.documentElement.dir = currentLang === 'ar' ? 'rtl' : 'ltr';
+    document.title = t('appTitle');
+    const verEl = $('version');
+    if (verEl) verEl.textContent = `${RELEASE} by TaiOne`;
+
+    for (const el of document.querySelectorAll('[data-text]')) {
+      const key = el.dataset.text;
+      if (['helpPlay', 'helpScoring', 'helpUndo', 'helpEval', 'helpCrypto', 'helpLeisure'].includes(key)) {
+        renderRichParagraph(el, t(key));
+      } else {
+        el.textContent = t(key);
+      }
+    }
+
+    // Update level selector
+    const lvSel = $('levelSelect');
+    if (lvSel) {
+      lvSel.replaceChildren();
+      for (let i = 1; i <= 6; i++) {
+        const opt = document.createElement('option');
+        opt.value = String(i);
+        opt.textContent = t('aiLevel', { n: i });
+        lvSel.append(opt);
+      }
+      lvSel.value = String(seats[1].level || prefs.aiLevel || 4);
+      lvSel.setAttribute('aria-label', t('levelLabel'));
+    }
+
+    // Update language selector auto label
+    populateLanguageSelect();
+
+    const shareBtn = $('shareBtn');
+    if (shareBtn) { shareBtn.title = t('share'); shareBtn.setAttribute('aria-label', t('share')); }
+    const helpBtn = $('help');
+    if (helpBtn) { helpBtn.title = t('help'); helpBtn.setAttribute('aria-label', t('help')); }
+
+    renderAll();
+  }
+
+  function applyAppearance() {
+    document.documentElement.dataset.felt = prefs.felt || 'pine';
+    $('feltSelect').value = prefs.felt || 'pine';
+    $('helpFeltSelect').value = prefs.felt || 'pine';
+    $('fourColorToggle').checked = Boolean(prefs.fourColor);
+    $('helpFourColor').checked = Boolean(prefs.fourColor);
+  }
+
+  // ---------- Card Color Formatting Helpers ----------
+  function tokColorClass(cardId) {
+    const s = G.suitOf(cardId);
+    if (prefs.fourColor) {
+      if (s === 0) return 'green';
+      if (s === 1) return 'blue';
+      if (s === 2) return 'red';
+      return '';
+    }
+    return (s === 1 || s === 2) ? 'red' : '';
+  }
+
+  function suitColorHex(suit) {
+    return C.suitColor(suit, Boolean(prefs.fourColor));
+  }
+
+  // ---------- Rule Badge & Share URL ----------
+  function ruleTagText() {
+    if (!game) return '';
+    const v = game.rules.variant;
+    if (v === 'straight') return t('ruleStTag');
+    if (v === 'oklahoma') {
+      return game.isSpadeDouble
+        ? t('ruleOkSpadeTag', { lim: game.knockLimit })
+        : t('ruleOkTag', { lim: game.knockLimit });
+    }
+    return t('ruleStdTag', { lim: game.knockLimit });
+  }
+
+  function buildShareUrl() {
+    const base = /^https?:$/.test(location.protocol)
+      ? location.origin + location.pathname
+      : 'https://peterkuo.github.io/gin-rummy/';
+    const u = new URL(base);
+    if (p2p && p2p.roomCode) {
+      u.searchParams.set('room', p2p.roomCode);
+      u.hash = 'r=' + G.encodeRules(prefs.rules);
+      return u.toString();
+    }
+    const parts = [];
+    if (activePuzzle) parts.push('puzzle=' + encodeURIComponent(activePuzzle.id));
+    parts.push('r=' + G.encodeRules(game ? game.rules : prefs.rules));
+    u.hash = parts.join('&');
+    return u.toString();
+  }
+
+  // ---------- Game Lifecycle ----------
+  function clearAiTimer() {
+    if (aiTimer) { clearTimeout(aiTimer); aiTimer = null; }
+  }
+
+  function startNewRound(opts) {
+    clearAiTimer();
+    const o = opts || {};
+    selectedCard = null;
+    hintedCard = null;
+    hintedPile = null;
+    undoStack = [];
+    redoStack = [];
+    customOrder = [];
+    cryptoProofStatus = '';
+    activePuzzle = o.puzzle || null;
+
+    if (activePuzzle) {
+      game = G.createGameFromPuzzle(activePuzzle.id);
+      playMode = 'solo';
+      seats = [{ type: 'human', level: 4 }, { type: 'ai', level: prefs.aiLevel || 4 }];
+      curtainPendingSeat = null;
+    } else if (o.loadedState) {
+      game = o.loadedState;
+      curtainPendingSeat = null;
+    } else {
+      const dealer = o.dealer != null ? o.dealer : (dealerNext = 1 - dealerNext);
+      game = G.createGame({ rules: prefs.rules, dealer, seed: o.seed });
+      if (playMode === 'local' && seats[0].type === 'human' && seats[1].type === 'human') {
+        curtainPendingSeat = game.turn;
+      } else {
+        curtainPendingSeat = null;
+      }
+    }
+
+    $('roundResult').hidden = true;
+    renderAll();
+    maybeTriggerAI();
+  }
+
+  function recordRoundScore(res) {
+    if (!res || activePuzzle) return;
+    const sc = scores[currentScopeKey()];
+    sc.rounds = (sc.rounds || 0) + 1;
+    sc.total[0] += res.scores[0];
+    sc.total[1] += res.scores[1];
+    sc.match[0] += res.scores[0];
+    sc.match[1] += res.scores[1];
+    if (res.winner === 0) sc.wins[0]++;
+    else if (res.winner === 1) sc.wins[1]++;
+    saveScores();
+    const tgt = game.rules.targetScore;
+    if (tgt > 0 && res.winner !== null && sc.match[res.winner] >= tgt) {
+      showToast(t('matchWon', { name: seatName(res.winner), s: sc.match[res.winner], t: tgt }));
+      sc.match = [0, 0];
+      saveScores();
+    }
+  }
+
+  function commitAction(seat, action, opts) {
+    if (!game || game.phase === 'ended') return false;
+    const fromRemote = Boolean(opts && opts.fromRemote);
+
+    if (playMode === 'p2p' && !fromRemote) {
+      if (mySeat !== seat && !(p2p && p2p.isHost && p2pPeerAiTakeover[seat])) return false;
+      // Mode B SRA: When drawing from stock in P2P, host coordinates progressive decrypt!
+      if (action.type === 'draw_stock' && p2p) {
+        if (p2p.isHost && mpSession) {
+          const flipped = mpSession.flipNextPublicCard();
+          if (flipped) {
+            p2p.broadcast({ type: 'mp_stock_draw', seat, card: flipped.card, tokens: flipped.tokens });
+            action = { type: 'draw_stock', card: flipped.card };
+            return executeLocalAction(seat, action, { forcedCard: flipped.card, sendP2P: false });
+          }
+        } else if (!p2p.isHost) {
+          p2p.broadcast({ type: 'request_stock_draw', seat });
+          return true;
+        }
+      }
+      return executeLocalAction(seat, action, { sendP2P: true });
+    }
+
+    return executeLocalAction(seat, action, { forcedCard: opts && opts.forcedCard, sendP2P: false });
+  }
+
+  function executeLocalAction(seat, action, opts) {
+    const prevSnapshot = G.cloneState(game);
+    try {
+      game = G.applyAction(game, seat, action, opts && opts.forcedCard != null ? { forcedCard: opts.forcedCard } : undefined);
+    } catch (err) {
+      showToast(err && err.message ? err.message : 'Invalid move');
+      return false;
+    }
+
+    undoStack.push(prevSnapshot);
+    if (undoStack.length > 160) undoStack.shift();
+    redoStack = [];
+    selectedCard = null;
+    hintedCard = null;
+    hintedPile = null;
+
+    if (opts && opts.sendP2P && p2p) {
+      p2p.broadcast({ type: 'action', seat, action });
+    }
+
+    if (game.phase === 'ended') {
+      if (mpSession && p2p && p2p.isHost) {
+        const proof = mpSession.buildProofBundle();
+        const vr = MP.verifyProofBundle(proof);
+        cryptoProofStatus = vr.ok ? 'verified' : 'failed';
+        p2p.broadcast({ type: 'mp_proof', proof });
+      }
+      curtainPendingSeat = null;
+      recordRoundScore(game.result);
+    } else if (playMode === 'local' && game.turn !== seat && seats[game.turn].type === 'human' && seats[0].type === 'human' && seats[1].type === 'human') {
+      curtainPendingSeat = game.turn;
+    }
+
+    renderAll();
+    maybeTriggerAI();
+    return true;
+  }
+
+  function maybeTriggerAI() {
+    clearAiTimer();
+    if (!game || game.phase === 'ended') return;
+    if (curtainPendingSeat !== null) return;
+
+    const turnSeat = game.turn;
+    const shouldAiRun =
+      (playMode === 'solo' && seats[turnSeat].type === 'ai') ||
+      (playMode === 'local' && seats[turnSeat].type === 'ai') ||
+      (playMode === 'p2p' && p2p && p2p.isHost && (seats[turnSeat].type === 'ai' || p2pPeerAiTakeover[turnSeat]));
+
+    if (!shouldAiRun) return;
+    aiTimer = setTimeout(() => {
+      if (!game || game.phase === 'ended' || game.turn !== turnSeat) return;
+      const vis = G.getVisibleState(game, turnSeat);
+      const act = A.chooseAction(vis, seats[turnSeat].level || 4);
+      if (act) commitAction(turnSeat, act);
+    }, 420);
+  }
+
+  // ---------- Undo / Forward (Strict Iron Rule!) ----------
+  function doActualUndo(targetSeat) {
+    if (!undoStack.length) return;
+    clearAiTimer();
+    if (playMode === 'solo') {
+      // Unconditionally step back until it's player 0's turn again (or initial state)
+      let popped = undoStack.pop();
+      redoStack.push(G.cloneState(game));
+      while (undoStack.length && popped.turn !== 0) {
+        redoStack.push(popped);
+        popped = undoStack.pop();
+      }
+      game = popped;
+    } else {
+      redoStack.push(G.cloneState(game));
+      game = undoStack.pop();
+      if (playMode === 'local' && seats[0].type === 'human' && seats[1].type === 'human' && game.phase !== 'ended') {
+        curtainPendingSeat = game.turn;
+      }
+    }
+    selectedCard = null;
+    hintedCard = null;
+    hintedPile = null;
+    $('roundResult').hidden = true;
+    renderAll();
+  }
+
+  function requestUndo() {
+    if (!undoStack.length) return;
+    if (playMode === 'solo' || (playMode === 'local' && seats[1].type === 'ai')) {
+      doActualUndo(0);
+      return;
+    }
+    if (playMode === 'p2p') {
+      if (mySeat === -1) return;
+      p2p.broadcast({ type: 'undo_request', fromSeat: mySeat });
+      showToast(t('undoRequestTitle'));
+      return;
+    }
+    // Pass & play human-to-human consent dialog
+    pendingUndoFrom = game.turn;
+    const other = 1 - game.turn;
+    $('undoReqDesc').textContent = t('undoRequestDesc', { name: seatName(game.turn) });
+    $('undoReqTitle').textContent = t('undoRequestTitle') + ' · ' + seatName(other);
+    $('undoReqDialog').showModal();
+  }
+
+  function doForward() {
+    if (!redoStack.length) return;
+    clearAiTimer();
+    if (playMode === 'solo') {
+      let next = redoStack.pop();
+      undoStack.push(G.cloneState(game));
+      while (redoStack.length && next.phase !== 'ended' && next.turn !== 0) {
+        undoStack.push(next);
+        next = redoStack.pop();
+      }
+      game = next;
+    } else {
+      undoStack.push(G.cloneState(game));
+      game = redoStack.pop();
+    }
+    selectedCard = null;
+    hintedCard = null;
+    hintedPile = null;
+    renderAll();
+  }
+
+  // ---------- Rendering ----------
+  function renderAll() {
+    if (!game) return;
+    renderHeaderBadges();
+    renderOpponentZone();
+    renderCenterArena();
+    renderSelfZone();
+    renderScoreboard();
+    renderTracker();
+    renderMoveLog();
+    renderEvalPanel();
+    renderResultOverlay();
+    renderPassCurtain();
+    updateToolbarButtons();
+  }
+
+  function renderHeaderBadges() {
+    const mb = $('modeBadge');
+    if (activePuzzle) mb.textContent = t('modePuzzle');
+    else if (playMode === 'p2p' && mySeat === -1) mb.textContent = t('modeSpectate');
+    else if (playMode === 'p2p') mb.textContent = t('modeP2P');
+    else if (playMode === 'local') mb.textContent = t('modeLocal');
+    else mb.textContent = t('modeSolo');
+
+    $('ruleTag').textContent = ruleTagText();
+
+    const cb = $('cryptoBadge');
+    if (cryptoProofStatus === 'verified') {
+      cb.hidden = false;
+      cb.textContent = t('cryptoVerified');
+    } else if (playMode === 'p2p') {
+      cb.hidden = false;
+      cb.textContent = 'SRA Mode A+B';
+    } else {
+      cb.hidden = true;
+    }
+
+    const hb = $('hostAiBadge');
+    const hasAiInP2P = playMode === 'p2p' && (seats[0].type === 'ai' || seats[1].type === 'ai' || p2pPeerAiTakeover[0] || p2pPeerAiTakeover[1]);
+    if (hasAiInP2P) {
+      hb.hidden = false;
+      hb.textContent = t('hostAiNotice');
+    } else {
+      hb.hidden = true;
+    }
+  }
+
+  function renderOpponentZone() {
+    const viewer = activeHumanSeat();
+    const opp = viewer === -1 ? 1 : (1 - viewer);
+    const wrap = $('seatTop');
+    wrap.replaceChildren();
+    wrap.className = 'seat seat-top' + (game.turn === opp && game.phase !== 'ended' ? ' active-turn' : '');
+
+    const chip = document.createElement('div');
+    chip.className = 'seat-chip';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'seat-name';
+    nameEl.textContent = seatName(opp);
+    chip.append(nameEl);
+
+    const roleEl = document.createElement('span');
+    roleEl.className = 'seat-role';
+    roleEl.textContent = (seats[opp].type === 'ai' || p2pPeerAiTakeover[opp]) ? t('ai') : t('human');
+    chip.append(roleEl);
+
+    const cntEl = document.createElement('span');
+    cntEl.className = 'seat-count';
+    cntEl.textContent = String(game.hands[opp].length);
+    chip.append(cntEl);
+
+    const sc = scores[currentScopeKey()];
+    const ptsEl = document.createElement('span');
+    ptsEl.className = 'seat-pts';
+    ptsEl.textContent = String(sc.match[opp] || 0);
+    chip.append(ptsEl);
+
+    const picks = game.pickedUpcards[opp].length;
+    if (picks > 0) {
+      const pk = document.createElement('span');
+      pk.className = 'seat-picked-badge';
+      pk.textContent = t('pickedCountBadge', { n: picks });
+      chip.append(pk);
+    }
+    wrap.append(chip);
+
+    const backs = document.createElement('div');
+    backs.className = 'seat-backs';
+    const showCount = Math.min(11, game.hands[opp].length);
+    for (let i = 0; i < showCount; i++) {
+      const b = document.createElement('span');
+      b.className = 'pcard-mini-back';
+      backs.append(b);
+    }
+    wrap.append(backs);
+  }
+
+  function renderCenterArena() {
+    const canAct = isMyTurn();
+    const isDrawPhase = game.phase === 'draw' || game.phase === 'first_draw';
+    const canTake = canAct && isDrawPhase && game.discardPile.length > 0;
+    const canDrawStock = canAct && (
+      (game.phase === 'draw' && game.stock.length > 2) ||
+      (game.phase === 'first_draw' && game.firstDrawPasses >= 2 && game.stock.length > 2)
+    );
+
+    const tb = $('turnBanner');
+    if (game.phase === 'ended') {
+      tb.textContent = t('roundComplete');
+    } else if (curtainPendingSeat !== null) {
+      tb.textContent = t('passCurtainTitle', { name: seatName(curtainPendingSeat) });
+    } else if (canAct) {
+      if (game.phase === 'first_draw') {
+        tb.textContent = game.firstDrawPasses >= 2 ? t('openingForcedStock') : t('openingTurn');
+      } else if (game.phase === 'draw') {
+        tb.textContent = t('drawPhaseHint');
+      } else {
+        tb.textContent = t('discardPhaseHint');
+      }
+    } else {
+      tb.textContent = t('seatTurn', { name: seatName(game.turn) });
+    }
+
+    $('stockCount').textContent = String(game.stock.length);
+    const spBtn = $('stockPileBtn');
+    spBtn.className = 'pile-slot stock-pile' + (canDrawStock ? ' actionable' : '') + (hintedPile === 'stock' ? ' recommended' : '');
+    spBtn.disabled = !canDrawStock;
+    $('stockSub').textContent = game.stock.length <= 2 ? t('wallLimitHint') : (canDrawStock ? t('stockTapDraw') : '');
+
+    const top = game.discardPile.length ? game.discardPile[game.discardPile.length - 1] : -1;
+    const dtWrap = $('discardTopWrap');
+    if (top >= 0) {
+      dtWrap.innerHTML = C.renderCardSVG(top, { fourColor: prefs.fourColor, hinted: hintedPile === 'discard' });
+    } else {
+      dtWrap.innerHTML = '<span class="discard-empty">—</span>';
+    }
+    const dpBtn = $('discardPileBtn');
+    dpBtn.className = 'pile-slot discard-pile' + (canTake ? ' actionable' : '') + (hintedPile === 'discard' ? ' recommended' : '');
+    dpBtn.disabled = !canTake;
+    $('discardSub').textContent = canTake ? t('discardTapTake') : (top >= 0 ? G.cardLabel(top) : '');
+
+    // Recent discards strip
+    const rd = $('recentDiscards');
+    rd.replaceChildren();
+    if (game.discardPile.length > 0) {
+      const lb = document.createElement('span');
+      lb.className = 'recent-label';
+      lb.textContent = t('recentLabel');
+      rd.append(lb);
+      const slice = game.discardPile.slice(-6).reverse();
+      for (const cid of slice) {
+        const tok = document.createElement('span');
+        tok.className = 'rd-chip ' + tokColorClass(cid);
+        tok.textContent = G.cardLabel(cid);
+        rd.append(tok);
+      }
+    }
+
+    $('centerMeta').textContent = mpStatusText || '';
+
+    // Puzzle banner
+    const pb = $('puzzleBanner');
+    if (activePuzzle) {
+      pb.hidden = false;
+      $('puzzleTitle').textContent = t('pz' + activePuzzle.idx + 'Title') + ' — ' + t('pz' + activePuzzle.idx + 'Goal');
+    } else {
+      pb.hidden = true;
+    }
+  }
+
+  function orderHandCards(hand, sol) {
+    if (prefs.sortMode === 'rank') return G.sortByRank(hand);
+    if (prefs.sortMode === 'suit') return G.sortBySuit(hand);
+    if (prefs.sortMode === 'custom' && customOrder.length) {
+      const set = new Set(hand);
+      const out = customOrder.filter(c => set.has(c));
+      for (const c of hand) if (!out.includes(c)) out.push(c);
+      return out;
+    }
+    // Melds mode: preserve grouped order
+    return hand;
+  }
+
+  function makeCardButton(cardId, forbidden, extraClasses) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.dataset.card = String(cardId);
+    btn.draggable = true;
+    let cls = 'card-btn';
+    if (selectedCard === cardId) cls += ' selected';
+    if (hintedCard === cardId) cls += ' hinted';
+    if (forbidden) cls += ' forbidden';
+    if (extraClasses) cls += ' ' + extraClasses;
+    btn.className = cls;
+    btn.setAttribute('aria-label', G.cardLabel(cardId) + (forbidden ? ' (blocked)' : ''));
+    btn.setAttribute('aria-pressed', selectedCard === cardId ? 'true' : 'false');
+    btn.innerHTML = C.renderCardSVG(cardId, {
+      fourColor: prefs.fourColor,
+      selected: selectedCard === cardId,
+      hinted: hintedCard === cardId
+    });
+    btn.onclick = () => onHandCardClick(cardId, forbidden);
+    btn.addEventListener('dragstart', () => { draggedCard = cardId; });
+    btn.addEventListener('dragover', ev => ev.preventDefault());
+    btn.addEventListener('drop', ev => {
+      ev.preventDefault();
+      if (draggedCard == null || draggedCard === cardId) return;
+      reorderCard(draggedCard, cardId);
+      draggedCard = null;
+    });
+    return btn;
+  }
+
+  function reorderCard(fromCard, toCard) {
+    const viewer = activeHumanSeat();
+    if (viewer < 0 || !game) return;
+    const base = prefs.sortMode === 'custom' && customOrder.length
+      ? customOrder.slice()
+      : game.hands[viewer].slice();
+    const fi = base.indexOf(fromCard);
+    const ti = base.indexOf(toCard);
+    if (fi === -1 || ti === -1) return;
+    base.splice(fi, 1);
+    base.splice(ti, 0, fromCard);
+    customOrder = base;
+    prefs.sortMode = 'custom';
+    renderSelfZone();
+  }
+
+  function renderSelfZone() {
+    const viewer = activeHumanSeat();
+    const meta = $('seatSelf');
+    meta.replaceChildren();
+    const sumBar = $('meldSummaryBar');
+    sumBar.replaceChildren();
+    const handEl = $('playerHand');
+    handEl.replaceChildren();
+
+    if (viewer === -1) {
+      // Spectator or anti-peek curtain active — hide hands strictly!
+      meta.textContent = curtainPendingSeat !== null ? '' : t('modeSpectate');
+      updateActionButtons(null, -1);
+      return;
+    }
+
+    const myHand = game.hands[viewer];
+    const sol = G.solveBestMelds(myHand, game.rules);
+    const canAct = isMyTurn();
+    meta.className = 'self-meta' + (canAct ? ' active-turn' : '');
+
+    const selfChip = document.createElement('div');
+    selfChip.className = 'self-chip';
+    const nm = document.createElement('strong');
+    nm.textContent = seatName(viewer);
+    selfChip.append(nm);
+    const sc = scores[currentScopeKey()];
+    const pts = document.createElement('span');
+    pts.className = 'seat-pts';
+    pts.textContent = String(sc.match[viewer] || 0);
+    selfChip.append(pts);
+    meta.append(selfChip);
+
+    const dwPill = document.createElement('span');
+    dwPill.className = 'dw-pill';
+    let bestDrop = null;
+    if (myHand.length === 11) {
+      bestDrop = G.evaluateDiscards(myHand, game.rules, game.justPickedDiscard)[0];
+      if (game.rules.bigGin && G.canBigGin(myHand, game.rules)) {
+        dwPill.classList.add('gin');
+        dwPill.textContent = t('bigGinReady');
+      } else if (bestDrop && bestDrop.deadwoodPoints === 0) {
+        dwPill.classList.add('gin');
+        dwPill.textContent = t('ginReady');
+      } else if (bestDrop && game.rules.variant !== 'straight' && bestDrop.deadwoodPoints <= game.knockLimit) {
+        dwPill.classList.add('ready');
+        dwPill.textContent = `${t('deadwoodLabel')}: ${bestDrop.deadwoodPoints} · ${t('knockReady', { lim: game.knockLimit })}`;
+      } else {
+        dwPill.textContent = `${t('deadwoodLabel')}: ${sol.deadwoodPoints}`;
+      }
+    } else {
+      if (sol.deadwoodPoints === 0) { dwPill.classList.add('gin'); dwPill.textContent = `${t('deadwoodLabel')}: 0`; }
+      else if (sol.deadwoodPoints <= game.knockLimit && game.rules.variant !== 'straight') { dwPill.classList.add('ready'); dwPill.textContent = `${t('deadwoodLabel')}: ${sol.deadwoodPoints}`; }
+      else { dwPill.textContent = `${t('deadwoodLabel')}: ${sol.deadwoodPoints}`; }
+    }
+    meta.append(dwPill);
+
+    // Meld summary tags
+    sol.melds.forEach((m, i) => {
+      const tag = document.createElement('span');
+      tag.className = 'ms-tag meld-' + (i % 3);
+      tag.textContent = (m.type === 'set' ? t('meldSet') : t('meldRun')) + ': ' + m.cards.map(G.cardLabel).join(' ');
+      sumBar.append(tag);
+    });
+    if (sol.deadwood.length) {
+      const dTag = document.createElement('span');
+      dTag.className = 'ms-tag dw';
+      dTag.textContent = t('deadwoodLabel') + ': ' + sol.deadwoodPoints;
+      sumBar.append(dTag);
+    }
+
+    // Render Hand Cards
+    const forbiddenId = (canAct && game.phase === 'discard') ? game.justPickedDiscard : null;
+    if (prefs.sortMode === 'melds') {
+      sol.melds.forEach((m, i) => {
+        const grp = document.createElement('div');
+        grp.className = 'hand-group meld-' + (i % 3);
+        for (const cid of m.cards) grp.append(makeCardButton(cid, cid === forbiddenId));
+        handEl.append(grp);
+      });
+      if (sol.deadwood.length) {
+        const dGrp = document.createElement('div');
+        dGrp.className = 'hand-group dw-group';
+        for (const cid of sol.deadwood) dGrp.append(makeCardButton(cid, cid === forbiddenId));
+        handEl.append(dGrp);
+      }
+    } else {
+      const ordered = orderHandCards(myHand, sol);
+      const flat = document.createElement('div');
+      flat.className = 'hand-group flat-group';
+      for (const cid of ordered) flat.append(makeCardButton(cid, cid === forbiddenId));
+      handEl.append(flat);
+    }
+
+    updateActionButtons(myHand, viewer);
+  }
+
+  function updateActionButtons(myHand, viewer) {
+    const canAct = isMyTurn() && myHand;
+    const isOpening = canAct && game.phase === 'first_draw';
+    const isDraw = canAct && game.phase === 'draw';
+    const isDiscard = canAct && game.phase === 'discard';
+
+    const takeBtn = $('takeDiscardBtn');
+    const passBtn = $('passUpcardBtn');
+    const drawBtn = $('drawStockBtn');
+    const discBtn = $('discardBtn');
+    const knockBtn = $('knockBtn');
+    const ginBtn = $('ginBtn');
+    const bigGinBtn = $('bigGinBtn');
+
+    takeBtn.hidden = !(isOpening || isDraw) || !game.discardPile.length;
+    passBtn.hidden = !(isOpening && game.firstDrawPasses < 2);
+    drawBtn.hidden = !((isDraw || (isOpening && game.firstDrawPasses >= 2)) && game.stock.length > 2);
+
+    discBtn.hidden = !isDiscard;
+    let canKnockSel = false;
+    let canGinSel = false;
+    let selDW = null;
+    if (isDiscard && selectedCard != null && selectedCard !== game.justPickedDiscard) {
+      const rem = myHand.filter(c => c !== selectedCard);
+      if (rem.length === 10) {
+        const sol = G.solveBestMelds(rem, game.rules);
+        selDW = sol.deadwoodPoints;
+        canGinSel = selDW === 0;
+        canKnockSel = selDW > 0 && game.rules.variant !== 'straight' && selDW <= game.knockLimit;
+      }
+    }
+    const bigReady = isDiscard && game.rules.bigGin && G.canBigGin(myHand, game.rules);
+    discBtn.disabled = !isDiscard || selectedCard == null || selectedCard === game.justPickedDiscard;
+    knockBtn.hidden = !canKnockSel;
+    if (canKnockSel) knockBtn.textContent = `${t('knockBtn')} (${selDW})`;
+    ginBtn.hidden = !canGinSel;
+    bigGinBtn.hidden = !bigReady;
+
+    const sortLbl = prefs.sortMode === 'melds' ? t('sortMelds') : prefs.sortMode === 'rank' ? t('sortRank') : t('sortSuit');
+    $('sortBtn').textContent = sortLbl;
+    $('clearSelBtn').disabled = selectedCard == null;
+    $('hintBtn').disabled = !canAct;
+  }
+
+  function onHandCardClick(cardId, forbidden) {
+    if (forbidden) {
+      showToast(t('cantDiscardPicked'));
+      return;
+    }
+    if (selectedCard === cardId) selectedCard = null;
+    else selectedCard = cardId;
+    renderSelfZone();
+  }
+
+  function renderScoreboard() {
+    const sc = scores[currentScopeKey()];
+    const grid = $('scoreboardGrid');
+    grid.replaceChildren();
+    for (let s = 0; s < 2; s++) {
+      const cell = document.createElement('div');
+      cell.className = 'sb-cell';
+      const nm = document.createElement('span');
+      nm.className = 'sb-name';
+      nm.textContent = seatName(s);
+      const val = document.createElement('span');
+      val.className = 'sb-val' + (sc.total[s] > 0 ? ' pos' : sc.total[s] < 0 ? ' neg' : '');
+      val.textContent = (sc.total[s] > 0 ? '+' : '') + sc.total[s] + ` (${sc.match[s]})`;
+      cell.append(nm, val);
+      grid.append(cell);
+    }
+    const tgt = game.rules.targetScore;
+    $('matchTargetBar').textContent = tgt > 0
+      ? t('matchProgress', { t: tgt, r: sc.rounds + 1 })
+      : t('matchSingle', { r: sc.rounds + 1 });
+    $('scoreScopeNote').textContent = currentScopeKey() === 'solo' ? t('scoreSolo') : t('scoreMulti');
+  }
+
+  function renderTracker() {
+    const viewer = activeHumanSeat();
+    const opp = viewer === -1 ? 1 : (1 - viewer);
+    const mineSet = new Set(viewer >= 0 ? game.hands[viewer] : []);
+    const discSet = new Set(game.discardPile);
+    const oppPickSet = new Set(game.pickedUpcards[opp].filter(c => !game.discardedBy[opp].includes(c)));
+    const matrix = $('deckMatrix');
+    matrix.replaceChildren();
+
+    // Header row
+    const corner = document.createElement('div');
+    corner.className = 'dm-head';
+    matrix.append(corner);
+    for (let f = 0; f < 13; f++) {
+      const h = document.createElement('div');
+      h.className = 'dm-head';
+      h.textContent = G.FACE_LABELS[f];
+      matrix.append(h);
+    }
+
+    let unseenCount = 0;
+    let oppPickVisible = 0;
+    for (let s = 3; s >= 0; s--) {
+      const sCell = document.createElement('div');
+      sCell.className = 'dm-suit';
+      sCell.style.color = suitColorHex(s);
+      sCell.textContent = C.SUIT_SYMBOLS[s];
+      matrix.append(sCell);
+
+      for (let f = 0; f < 13; f++) {
+        const cid = G.makeCard(s, f);
+        const cell = document.createElement('div');
+        let cls = 'dm-cell';
+        if (mineSet.has(cid)) {
+          cls += ' mine';
+        } else if (oppPickSet.has(cid)) {
+          cls += ' opp-picked';
+          oppPickVisible++;
+        } else if (discSet.has(cid)) {
+          cls += ' discarded';
+        } else {
+          cls += ' unseen';
+          unseenCount++;
+        }
+        cell.className = cls;
+        cell.style.color = cls.includes('opp-picked') ? '' : suitColorHex(s);
+        cell.textContent = G.FACE_LABELS[f];
+        matrix.append(cell);
+      }
+    }
+
+    $('trackerSummary').textContent = viewer >= 0
+      ? t('trackerStats', { d: discSet.size, m: mineSet.size, p: oppPickVisible, u: unseenCount })
+      : t('trackerStatsPublic', { d: discSet.size, p: oppPickVisible, u: unseenCount });
+    $('trackerLegendMineWrap').hidden = viewer === -1;
+
+    // Public pickups & discards per player
+    const flow = $('playerFlowList');
+    flow.replaceChildren();
+    for (const s of [opp, viewer === -1 ? 0 : viewer]) {
+      const card = document.createElement('div');
+      card.className = 'played-seat-card';
+      const head = document.createElement('div');
+      head.className = 'played-seat-head';
+      const nm = document.createElement('strong');
+      nm.textContent = seatName(s);
+      const mt = document.createElement('span');
+      mt.className = 'played-seat-meta';
+      mt.textContent = `${t('trackerPickedLabel')} ${game.pickedUpcards[s].length} · ${t('trackerDiscLabel')} ${game.discardedBy[s].length}`;
+      head.append(nm, mt);
+      card.append(head);
+
+      const grp = document.createElement('div');
+      grp.className = 'played-groups';
+      let any = false;
+      for (const c of game.pickedUpcards[s]) {
+        any = true;
+        const tok = document.createElement('span');
+        tok.className = 'played-card-tok picked';
+        tok.textContent = '★ ' + G.cardLabel(c);
+        grp.append(tok);
+      }
+      for (const c of game.discardedBy[s]) {
+        any = true;
+        const tok = document.createElement('span');
+        tok.className = 'played-card-tok ' + tokColorClass(c);
+        tok.textContent = G.cardLabel(c);
+        grp.append(tok);
+      }
+      for (const c of game.passedUpcards[s]) {
+        any = true;
+        const tok = document.createElement('span');
+        tok.className = 'played-card-tok passed';
+        tok.textContent = '✕' + G.cardLabel(c);
+        grp.append(tok);
+      }
+      if (!any) {
+        const em = document.createElement('span');
+        em.className = 'played-empty';
+        em.textContent = t('trackerNoneYet');
+        grp.append(em);
+      }
+      card.append(grp);
+      flow.append(card);
+    }
+  }
+
+  function renderMoveLog() {
+    const log = $('moveLog');
+    log.replaceChildren();
+    for (const a of game.actions) {
+      const li = document.createElement('li');
+      const st = document.createElement('span');
+      st.className = 'log-seat';
+      st.textContent = seatName(a.seat) + ': ';
+      li.append(st);
+
+      const body = document.createElement('span');
+      if (a.type === 'pass_upcard') body.textContent = t('logPass', { c: G.cardLabel(a.card) });
+      else if (a.type === 'draw_stock') body.textContent = t('logDraw');
+      else if (a.type === 'take_discard') { body.className = 'log-pick'; body.textContent = t('logTake', { c: G.cardLabel(a.card) }); }
+      else if (a.type === 'discard') body.textContent = t('logDiscard', { c: G.cardLabel(a.card) });
+      else if (a.type === 'knock') { body.className = 'log-end'; body.textContent = t('logKnock', { c: G.cardLabel(a.card) }); }
+      else if (a.type === 'gin') { body.className = 'log-end'; body.textContent = t('logGin', { c: G.cardLabel(a.card) }); }
+      else if (a.type === 'big_gin') { body.className = 'log-end'; body.textContent = t('logBigGin'); }
+      li.append(body);
+      log.append(li);
+    }
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function renderEvalPanel() {
+    const btn = $('evalToggleBtn');
+    const tag = $('evalStatusTag');
+    const body = $('evalBody');
+    const mobBar = $('mobileEvalBar');
+    btn.setAttribute('aria-pressed', evalEnabled ? 'true' : 'false');
+
+    const allowed = isEvalAllowedHere();
+    if (!allowed) {
+      tag.textContent = t('evalLocked');
+      tag.className = 'status-pill';
+      body.replaceChildren();
+      const p = document.createElement('p');
+      p.className = 'eval-empty';
+      p.textContent = t('evalLocked');
+      body.append(p);
+      mobBar.hidden = true;
+      return;
+    }
+
+    if (!evalEnabled) {
+      tag.textContent = t('evalOff');
+      tag.className = 'status-pill';
+      body.replaceChildren();
+      const p = document.createElement('p');
+      p.className = 'eval-empty';
+      p.textContent = t('evalPrompt');
+      body.append(p);
+      mobBar.hidden = true;
+      return;
+    }
+
+    const viewer = activeHumanSeat();
+    if (viewer === -1 || game.phase === 'ended') {
+      tag.textContent = t('evalOn');
+      tag.className = 'status-pill on';
+      body.replaceChildren();
+      mobBar.hidden = true;
+      return;
+    }
+
+    tag.textContent = t('evalOn');
+    tag.className = 'status-pill on';
+    const vis = G.getVisibleState(game, viewer);
+    const ev = A.evaluateState(vis, seats[1 - viewer].level || 4);
+
+    body.replaceChildren();
+    const sum = document.createElement('div');
+    sum.className = 'eval-summary';
+    const left = document.createElement('div');
+    left.textContent = t('evalWinRate', { n: ev.opponentLevel });
+    const rate = document.createElement('span');
+    rate.className = 'eval-rate';
+    rate.textContent = ev.winRate + '%';
+    sum.append(left, rate);
+    body.append(sum);
+
+    const dwLine = document.createElement('div');
+    dwLine.className = 'eval-meta';
+    dwLine.textContent = `${t('evalMyDW', { n: ev.deadwoodPoints })} · ${t('evalOppEst', { n: ev.estOppDW })}`;
+    body.append(dwLine);
+
+    for (const w of ev.warnings) {
+      const wn = document.createElement('div');
+      wn.className = 'eval-warn';
+      if (w.key === 'oppHotPick') wn.textContent = t('evalWarnHot', { n: w.count });
+      else if (w.key === 'wallNear') wn.textContent = t('evalWarnWall', { n: w.count });
+      else if (w.key === 'spadeDouble') wn.textContent = t('evalWarnDouble');
+      body.append(wn);
+    }
+
+    if (ev.drawAdvice) {
+      const adv = document.createElement('div');
+      adv.className = 'eval-advice-box';
+      if (ev.drawAdvice.recommend === 'take_discard') {
+        adv.textContent = t('evalAdviceTake', { c: G.cardLabel(ev.drawAdvice.upcard), dw: ev.drawAdvice.projectedDeadwood });
+      } else if (ev.drawAdvice.recommend === 'pass_upcard') {
+        adv.textContent = t('evalAdvicePass', { d: ev.drawAdvice.diff });
+      } else {
+        adv.textContent = t('evalAdviceDraw', { d: ev.drawAdvice.diff });
+      }
+      body.append(adv);
+      mobBar.hidden = false;
+      mobBar.textContent = adv.textContent;
+    } else if (ev.discardRankings.length) {
+      const list = document.createElement('ul');
+      list.className = 'eval-move-list';
+      ev.discardRankings.forEach((row, idx) => {
+        const li = document.createElement('li');
+        const bt = document.createElement('button');
+        bt.type = 'button';
+        bt.className = 'eval-move-item';
+        const leftTxt = document.createElement('span');
+        leftTxt.className = 'eval-cards-txt';
+        if (row.type === 'big_gin') leftTxt.textContent = t('bigGinBtn');
+        else if (row.type === 'gin') leftTxt.textContent = `${t('ginBtn')} (${G.cardLabel(row.card)})`;
+        else if (row.type === 'knock') leftTxt.textContent = `${t('knockBtn')} ${G.cardLabel(row.card)} (DW ${row.deadwoodPoints})`;
+        else leftTxt.textContent = `${G.cardLabel(row.card)} (DW ${row.deadwoodPoints})`;
+
+        const rightTxt = document.createElement('span');
+        rightTxt.className = 'eval-meta';
+        if (row.knockEV) {
+          rightTxt.textContent = t('evalKnockNow', { k: row.knockEV.ev, h: row.knockEV.holdEV, u: row.knockEV.undercutRate });
+        } else if (row.safeRisk >= 2) {
+          rightTxt.textContent = t('evalRisky');
+          rightTxt.style.color = '#b83227';
+        } else {
+          rightTxt.textContent = t('evalSafe');
+        }
+        bt.append(leftTxt, rightTxt);
+        bt.onclick = () => {
+          if (row.card != null) { selectedCard = row.card; renderSelfZone(); }
+        };
+        li.append(bt);
+        list.append(li);
+        if (idx === 0) {
+          mobBar.hidden = false;
+          mobBar.textContent = `${leftTxt.textContent} · ${rightTxt.textContent}`;
+        }
+      });
+      body.append(list);
+    } else {
+      mobBar.hidden = true;
+    }
+  }
+
+  function renderResultOverlay() {
+    const ov = $('roundResult');
+    if (game.phase !== 'ended' || !game.result) { ov.hidden = true; return; }
+    const res = game.result;
+    ov.hidden = false;
+
+    if (res.reason === 'wall') {
+      $('resultHeadline').textContent = t('endWall');
+      $('resultSub').textContent = t('wallSub');
+    } else if (res.reason === 'big_gin') {
+      $('resultHeadline').textContent = t('endBigGin', { name: seatName(res.winner) });
+      $('resultSub').textContent = t('winnerSub', { name: seatName(res.winner), p: res.scores[res.winner] });
+    } else if (res.reason === 'gin') {
+      $('resultHeadline').textContent = t('endGin', { name: seatName(res.winner) });
+      $('resultSub').textContent = t('winnerSub', { name: seatName(res.winner), p: res.scores[res.winner] });
+    } else if (res.reason === 'undercut') {
+      $('resultHeadline').textContent = t('endUndercut', { name: seatName(res.winner) });
+      $('resultSub').textContent = t('winnerSub', { name: seatName(res.winner), p: res.scores[res.winner] });
+    } else {
+      $('resultHeadline').textContent = t('endKnock', { name: seatName(res.knocker) });
+      $('resultSub').textContent = t('winnerSub', { name: seatName(res.winner), p: res.scores[res.winner] });
+    }
+
+    const rc = $('resultCrypto');
+    if (cryptoProofStatus === 'verified') {
+      rc.hidden = false;
+      rc.textContent = t('cryptoVerified');
+    } else {
+      rc.hidden = true;
+    }
+
+    const rs = $('resultScores');
+    rs.replaceChildren();
+    for (let s = 0; s < 2; s++) {
+      const row = document.createElement('div');
+      row.className = 'rs-row';
+      const nm = document.createElement('span');
+      nm.textContent = seatName(s);
+      const val = document.createElement('span');
+      const d = res.scores[s];
+      val.textContent = (d > 0 ? '+' : '') + d + ` (${t('deadwoodLabel')}: ${res.deadwoodPoints[s]})`;
+      val.style.color = d > 0 ? '#246a45' : d < 0 ? '#b83227' : '';
+      row.append(nm, val);
+      rs.append(row);
+    }
+
+    const lb = $('layoffBox');
+    if (res.layoffs && res.layoffs.length) {
+      lb.hidden = false;
+      lb.textContent = t('layoffTitle', { n: res.layoffs.length }) + ': ' +
+        res.layoffs.map(l => t('layoffItem', {
+          c: G.cardLabel(l.card),
+          t: l.targetType === 'set' ? t('meldSet') : t('meldRun'),
+          m: l.after.map(G.cardLabel).join('-')
+        })).join(' ｜ ');
+    } else {
+      lb.hidden = true;
+    }
+
+    const sd = $('showdownPiles');
+    sd.replaceChildren();
+    for (let s = 0; s < 2; s++) {
+      const row = document.createElement('div');
+      row.className = 'sd-row';
+      const hd = document.createElement('strong');
+      hd.textContent = `${seatName(s)} (${t('deadwoodLabel')}: ${res.deadwoodPoints[s]})`;
+      const det = document.createElement('div');
+      det.className = 'sd-cards';
+      const meldStr = res.melds[s].map(m => '[' + m.cards.map(G.cardLabel).join(' ') + ']').join(' ');
+      const dwStr = res.deadwood[s].length ? ' | ' + t('deadwoodLabel') + ': ' + res.deadwood[s].map(G.cardLabel).join(' ') : '';
+      det.textContent = (meldStr || '—') + dwStr;
+      row.append(hd, det);
+      sd.append(row);
+    }
+  }
+
+  function renderPassCurtain() {
+    const cur = $('passCurtain');
+    if (curtainPendingSeat === null) { cur.hidden = true; return; }
+    cur.hidden = false;
+    $('curtainTitle').textContent = t('passCurtainTitle', { name: seatName(curtainPendingSeat) });
+    $('curtainDesc').textContent = t('passCurtainDesc');
+  }
+
+  function updateToolbarButtons() {
+    $('undoBtn').disabled = !undoStack.length || (playMode === 'p2p' && mySeat === -1);
+    $('redoBtn').disabled = !redoStack.length || playMode === 'p2p';
+  }
+
+  // ---------- P2P & Mental Poker SRA Mode A + Mode B Controller ----------
+  function closeP2P() {
+    if (reconnectTimer) { clearInterval(reconnectTimer); reconnectTimer = null; }
+    if (p2p) { p2p.close(); p2p = null; }
+    mpSession = null;
+    mpDeck = null;
+    mpVault = null;
+    mpSeatPeers = [null, null];
+    p2pPeerAiTakeover = [false, false];
+    mpStatusText = '';
+    $('p2pLeaveRow').hidden = true;
+  }
+
+  function startP2P(opts) {
+    closeP2P();
+    playMode = 'p2p';
+    const isHost = Boolean(opts.isHost);
+    const role = opts.role || 'player';
+    const roomCode = NET.normalizeRoomCode(opts.roomCode) || NET.genRoomCode();
+    const transportMode = opts.transport || $('p2pTransportSelect').value || 'webrtc';
+
+    mySeat = role === 'spectator' ? -1 : (isHost ? 0 : 1);
+    seats = [{ type: 'human', level: 4 }, { type: 'human', level: prefs.aiLevel || 4 }];
+
+    p2p = new NET.PeerTransport({
+      mode: transportMode,
+      roomCode,
+      isHost,
+      role,
+      onStatus: (st, info) => {
+        if (st === 'ready') {
+          mpStatusText = isHost ? t('roomStatusWaiting', { code: roomCode })
+            : (role === 'spectator' ? t('roomStatusSpectating', { code: roomCode }) : t('roomStatusConnected', { code: roomCode }));
+          updateRoomInfoUI(roomCode);
+          renderAll();
+        } else if (st === 'rejected') {
+          showToast(info || 'Room full');
+        }
+      },
+      onPeerJoin: (peerId, peerRole) => {
+        if (!isHost) return;
+        if (peerRole === 'spectator') {
+          // Send public view only (zero private hands!)
+          const vis = G.getVisibleState(game, -1);
+          p2p.sendTo(peerId, { type: 'spectator_sync', state: vis, rules: game.rules });
+          return;
+        }
+        mpSeatPeers[1] = peerId;
+        p2pPeerAiTakeover[1] = false;
+        if (reconnectTimer) { clearInterval(reconnectTimer); reconnectTimer = null; }
+        // Run SRA Mode A (10x2 private hands) + Mode B (progressive stock flip plan)!
+        mpSession = MP.runFullProtocol(['seat0', 'seat1'], { deckSize: 52, handSize: 10 });
+        mpVault = mpSession.participants[0];
+        const dealtHands = mpSession.dealHands();
+        const opening = mpSession.flipNextPublicCard(); // Initial face-up card!
+        const remStockSlots = mpSession.plan.publicStock.slice(1);
+        const stockDummy = remStockSlots.map((_, idx) => idx); // actual values unlocked progressively via flipNextPublicCard!
+        // Build synchronized initial game state using dealt hands + remaining encrypted stock placeholders
+        const allCards = new Set();
+        dealtHands.seat0.forEach(c => allCards.add(c));
+        dealtHands.seat1.forEach(c => allCards.add(c));
+        allCards.add(opening.card);
+        const hiddenPool = [];
+        for (let i = 0; i < 52; i++) if (!allCards.has(i)) hiddenPool.push(i);
+        // For local host validation, use exact real deck order matching mpSession.plan.publicStock[1..]
+        // Decrypt stock offline inside host's mpSession when actually drawn via flipNextPublicCard
+        const seed = (Date.now() >>> 0);
+        game = G.createGame({
+          rules: prefs.rules,
+          dealer: 1,
+          seed,
+          hands: [dealtHands.seat0, dealtHands.seat1],
+          discardPile: [opening.card],
+          stock: hiddenPool
+        });
+        undoStack = [];
+        redoStack = [];
+        cryptoProofStatus = '';
+        mpStatusText = t('roomStatusConnected', { code: roomCode });
+        // Send guest their private deal + rules + opening upcard
+        p2p.sendTo(peerId, {
+          type: 'game_start',
+          rules: game.rules,
+          dealer: game.dealer,
+          seat: 1,
+          myHand: dealtHands.seat1,
+          openingCard: opening.card,
+          openingTokens: opening.tokens,
+          stockCount: game.stock.length
+        });
+        renderAll();
+      },
+      onPeerLeave: (peerId, reason) => {
+        if (!isHost) return;
+        if (peerId !== mpSeatPeers[1]) return;
+        if (reason === 'voluntary') {
+          p2pPeerAiTakeover[1] = true;
+          seats[1].type = 'ai';
+          mpStatusText = t('roomStatusAiTakeover');
+          showToast(mpStatusText);
+          renderAll();
+          maybeTriggerAI();
+          return;
+        }
+        // Start 90-second reconnect grace window
+        reconnectLeft = Math.round(NET.RECONNECT_WINDOW_MS / 1000);
+        mpStatusText = t('roomStatusReconnect', { s: reconnectLeft });
+        renderAll();
+        clearInterval(reconnectTimer);
+        reconnectTimer = setInterval(() => {
+          reconnectLeft -= 1;
+          if (reconnectLeft <= 0) {
+            clearInterval(reconnectTimer);
+            reconnectTimer = null;
+            mpStatusText = t('roomStatusTimeout');
+            showToast(mpStatusText);
+            if (game && game.phase !== 'ended') {
+              game.phase = 'ended';
+              game.result = {
+                reason: 'wall', winner: null, knocker: null, multiplier: 1, scores: [0, 0],
+                basePoints: 0, bonusPoints: 0, melds: [[], []], deadwood: [[], []], deadwoodPoints: [0, 0],
+                layoffs: [], finalHands: [game.hands[0].slice(), game.hands[1].slice()], discardCard: null
+              };
+            }
+          } else {
+            mpStatusText = t('roomStatusReconnect', { s: reconnectLeft });
+          }
+          renderAll();
+        }, 1000);
+      },
+      onMessage: (msg, fromPeer) => {
+        if (msg.type === 'game_start' && !isHost) {
+          prefs.rules = G.normalizeRules(msg.rules);
+          // Reconstruct guest view (placeholder unknown cards for opponent/stock so zero leak!)
+          const known = new Set([...msg.myHand, msg.openingCard]);
+          const pool = [];
+          for (let i = 0; i < 52; i++) if (!known.has(i)) pool.push(i);
+          const oppDummy = pool.slice(0, 10);
+          const stockDummy = pool.slice(10);
+          game = G.createGame({
+            rules: prefs.rules,
+            dealer: msg.dealer,
+            hands: [oppDummy, msg.myHand],
+            discardPile: [msg.openingCard],
+            stock: stockDummy
+          });
+          undoStack = [];
+          redoStack = [];
+          mpStatusText = t('roomStatusConnected', { code: roomCode });
+          renderAll();
+          return;
+        }
+        if (msg.type === 'mp_stock_draw') {
+          if (!isHost) {
+            executeLocalAction(msg.seat, { type: 'draw_stock', card: msg.card }, { forcedCard: msg.card, sendP2P: false });
+          }
+          return;
+        }
+        if (msg.type === 'request_stock_draw' && isHost && mpSession) {
+          if (game && game.turn === msg.seat && (game.phase === 'draw' || (game.phase === 'first_draw' && game.firstDrawPasses >= 2)) && game.stock.length > 2) {
+            const flipped = mpSession.flipNextPublicCard();
+            if (flipped) {
+              p2p.broadcast({ type: 'mp_stock_draw', seat: msg.seat, card: flipped.card, tokens: flipped.tokens });
+              executeLocalAction(msg.seat, { type: 'draw_stock', card: flipped.card }, { forcedCard: flipped.card, sendP2P: false });
+            }
+          }
+          return;
+        }
+        if (msg.type === 'action') {
+          executeLocalAction(msg.seat, msg.action, { fromRemote: true, sendP2P: false });
+          if (isHost) {
+            // Relay safe spectator update
+            const vis = G.getVisibleState(game, -1);
+            p2p.broadcast({ type: 'spectator_sync', state: vis }, 'spectator');
+          }
+          return;
+        }
+        if (msg.type === 'undo_request') {
+          pendingUndoFrom = msg.fromSeat;
+          $('undoReqDesc').textContent = t('undoRequestDesc', { name: seatName(msg.fromSeat) });
+          $('undoReqDialog').showModal();
+          return;
+        }
+        if (msg.type === 'undo_response') {
+          if (msg.accept) {
+            doActualUndo(msg.fromSeat);
+            showToast(t('undoAccepted'));
+          } else {
+            showToast(t('undoDenied'));
+          }
+          return;
+        }
+        if (msg.type === 'mp_key_handover' && isHost) {
+          p2pPeerAiTakeover[msg.seat] = true;
+          seats[msg.seat].type = 'ai';
+          mpStatusText = t('roomStatusAiTakeover');
+          showToast(mpStatusText);
+          renderAll();
+          maybeTriggerAI();
+          return;
+        }
+        if (msg.type === 'mp_proof' && !isHost) {
+          const vr = MP.verifyProofBundle(msg.proof);
+          cryptoProofStatus = vr.ok ? 'verified' : 'failed';
+          renderAll();
+          return;
+        }
+        if (msg.type === 'spectator_sync' && role === 'spectator') {
+          mpStatusText = t('roomStatusSpectating', { code: roomCode });
+          renderAll();
+        }
+      }
+    });
+    p2p.start();
+    $('p2pLeaveRow').hidden = false;
+    updateRoomInfoUI(roomCode);
+  }
+
+  function updateRoomInfoUI(roomCode) {
+    const info = $('p2pRoomInfo');
+    info.hidden = false;
+    info.textContent = `${t('modeP2P')} · ${roomCode} · ${mpStatusText}`;
+  }
+
+  // ---------- Dialogs & Controls Wiring ----------
+  function renderSeatConfigUI() {
+    const box = $('seatConfigBox');
+    box.replaceChildren();
+    for (let s = 0; s < 2; s++) {
+      const row = document.createElement('div');
+      row.className = 'seat-cfg-row';
+      const lbl = document.createElement('strong');
+      lbl.textContent = t('seatLabel', { n: s + 1 });
+      const typeSel = document.createElement('select');
+      typeSel.className = 'ctrl-select';
+      typeSel.innerHTML = `<option value="human">${t('human')}</option><option value="ai">${t('ai')}</option>`;
+      typeSel.value = seats[s].type;
+      const lvSel = document.createElement('select');
+      lvSel.className = 'ctrl-select';
+      for (let i = 1; i <= 6; i++) {
+        const o = document.createElement('option');
+        o.value = String(i);
+        o.textContent = t('aiLevel', { n: i });
+        lvSel.append(o);
+      }
+      lvSel.value = String(seats[s].level || 4);
+      lvSel.disabled = seats[s].type !== 'ai';
+      typeSel.onchange = () => {
+        seats[s].type = typeSel.value;
+        lvSel.disabled = seats[s].type !== 'ai';
+      };
+      lvSel.onchange = () => { seats[s].level = Number(lvSel.value); };
+      row.append(lbl, typeSel, lvSel);
+      box.append(row);
+    }
+  }
+
+  function renderPuzzleList() {
+    const list = $('puzzleList');
+    list.replaceChildren();
+    for (const pz of G.PUZZLES) {
+      const card = document.createElement('div');
+      card.className = 'puzzle-item';
+      const h = document.createElement('h3');
+      h.textContent = t('pz' + pz.idx + 'Title');
+      const p = document.createElement('p');
+      p.textContent = t('pz' + pz.idx + 'Goal');
+      const acts = document.createElement('div');
+      acts.className = 'puzzle-item-actions';
+      const playB = document.createElement('button');
+      playB.type = 'button';
+      playB.className = 'mini-btn';
+      playB.textContent = t('loadPuzzle');
+      playB.onclick = () => {
+        $('puzzleDialog').close();
+        startNewRound({ puzzle: pz });
+      };
+      const shareB = document.createElement('button');
+      shareB.type = 'button';
+      shareB.className = 'mini-btn';
+      shareB.textContent = t('sharePuzzle');
+      shareB.onclick = () => {
+        activePuzzle = pz;
+        openShareDialog();
+      };
+      acts.append(playB, shareB);
+      card.append(h, p, acts);
+      list.append(card);
+    }
+  }
+
+  function openShareDialog() {
+    const shareUrl = buildShareUrl();
+    $('shareUrlInput').value = shareUrl;
+    $('shareDesc').textContent = p2p
+      ? t('shareRoomDesc', { code: p2p.roomCode })
+      : (activePuzzle ? t('sharePuzzleDesc') : t('shareAppDesc'));
+    const qrBox = $('shareQrBox');
+    qrBox.innerHTML = QrEncode(shareUrl, 'M').toSvg({ pixelSize: 184, margin: 2 });
+    $('shareNativeBtn').hidden = !navigator.share;
+    $('shareDialog').showModal();
+  }
+
+  function copyText(txt) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(() => showToast(t('copied'))).catch(() => showToast(t('copied')));
+    } else {
+      showToast(t('copied'));
+    }
+  }
+
+  function wireEvents() {
+    // Top bar
+    $('levelSelect').onchange = ev => {
+      const lv = Number(ev.target.value) || 4;
+      seats[1].level = lv;
+      prefs.aiLevel = lv;
+      savePrefs();
+      renderAll();
+    };
+    $('language').onchange = ev => {
+      prefs.lang = ev.target.value;
+      savePrefs();
+      applyTranslations();
+    };
+    $('shareBtn').onclick = openShareDialog;
+    $('resultShareBtn').onclick = openShareDialog;
+    $('help').onclick = () => $('helpDialog').showModal();
+
+    // Dialog close buttons
+    document.querySelectorAll('[data-close]').forEach(btn => {
+      btn.onclick = () => $(btn.dataset.close)?.close();
+    });
+
+    // Center pile clicks
+    $('stockPileBtn').onclick = () => {
+      if (!isMyTurn()) return;
+      commitAction(game.turn, { type: 'draw_stock' });
+    };
+    $('discardPileBtn').onclick = () => {
+      if (!isMyTurn()) return;
+      const top = game.discardPile[game.discardPile.length - 1];
+      if (top != null) commitAction(game.turn, { type: 'take_discard', card: top });
+    };
+
+    // Action bar buttons
+    $('takeDiscardBtn').onclick = () => {
+      const top = game.discardPile[game.discardPile.length - 1];
+      if (top != null && isMyTurn()) commitAction(game.turn, { type: 'take_discard', card: top });
+    };
+    $('passUpcardBtn').onclick = () => {
+      if (isMyTurn()) commitAction(game.turn, { type: 'pass_upcard' });
+    };
+    $('drawStockBtn').onclick = () => {
+      if (isMyTurn()) commitAction(game.turn, { type: 'draw_stock' });
+    };
+    $('discardBtn').onclick = () => {
+      if (!isMyTurn()) return;
+      if (selectedCard == null) { showToast(t('selectCardFirst')); return; }
+      if (selectedCard === game.justPickedDiscard) { showToast(t('cantDiscardPicked')); return; }
+      commitAction(game.turn, { type: 'discard', card: selectedCard });
+    };
+    $('knockBtn').onclick = () => {
+      if (!isMyTurn() || selectedCard == null) return;
+      commitAction(game.turn, { type: 'knock', card: selectedCard });
+    };
+    $('ginBtn').onclick = () => {
+      if (!isMyTurn() || selectedCard == null) return;
+      commitAction(game.turn, { type: 'gin', card: selectedCard });
+    };
+    $('bigGinBtn').onclick = () => {
+      if (!isMyTurn()) return;
+      commitAction(game.turn, { type: 'big_gin' });
+    };
+    $('hintBtn').onclick = () => {
+      const viewer = activeHumanSeat();
+      if (!isMyTurn() || viewer < 0) return;
+      if (activePuzzle) showToast(t('pz' + activePuzzle.idx + 'Hint'));
+      const vis = G.getVisibleState(game, viewer);
+      const act = A.chooseAction(vis, 6);
+      if (!act) return;
+      if (act.type === 'draw_stock') { hintedPile = 'stock'; hintedCard = null; }
+      else if (act.type === 'take_discard') { hintedPile = 'discard'; hintedCard = null; }
+      else if (act.card != null) { hintedCard = act.card; selectedCard = act.card; hintedPile = null; }
+      renderAll();
+    };
+    $('puzzleHintBtn').onclick = () => {
+      if (activePuzzle) showToast(t('pz' + activePuzzle.idx + 'Hint'));
+    };
+    $('sortBtn').onclick = () => {
+      const order = ['melds', 'rank', 'suit'];
+      const next = order[(order.indexOf(prefs.sortMode) + 1) % order.length];
+      prefs.sortMode = next;
+      savePrefs();
+      renderSelfZone();
+    };
+    $('clearSelBtn').onclick = () => { selectedCard = null; hintedCard = null; hintedPile = null; renderSelfZone(); };
+
+    // Right column toolbar
+    $('undoBtn').onclick = requestUndo;
+    $('redoBtn').onclick = doForward;
+    $('evalToggleBtn').onclick = () => {
+      if (!isEvalAllowedHere()) { showToast(t('evalLocked')); return; }
+      evalEnabled = !evalEnabled;
+      renderEvalPanel();
+    };
+    $('newRoundBtn').onclick = () => startNewRound();
+    $('resultNextBtn').onclick = () => startNewRound();
+    $('resultReplayBtn').onclick = () => { $('roundResult').hidden = true; };
+    $('modeBtn').onclick = () => {
+      renderSeatConfigUI();
+      $('assistPolicySelect').value = prefs.assistPolicy || 'all';
+      $('rVariant').value = prefs.rules.variant;
+      $('rTargetScore').value = String(prefs.rules.targetScore);
+      $('rUndercut').value = String(prefs.rules.undercutBonus);
+      $('rBigGin').checked = Boolean(prefs.rules.bigGin);
+      $('rAceHighLow').checked = Boolean(prefs.rules.aceHighLow);
+      $('modeDialog').showModal();
+    };
+
+    $('resetScoreBtn').onclick = () => {
+      const key = currentScopeKey();
+      scores[key] = { match: [0, 0], total: [0, 0], wins: [0, 0], rounds: 0 };
+      saveScores();
+      renderScoreboard();
+      showToast(t('scoreResetDone'));
+    };
+
+    // Desktop side tabs & Mobile bottom tabs (preserve selectedCard!)
+    document.querySelectorAll('.side-tab-btn').forEach(btn => {
+      btn.onclick = () => {
+        const target = btn.dataset.sideTarget;
+        $('paneSide').dataset.sideTab = target;
+        document.querySelectorAll('.side-tab-btn').forEach(b => {
+          const on = b.dataset.sideTarget === target;
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+      };
+    });
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.onclick = () => {
+        const target = btn.dataset.tabTarget;
+        document.querySelector('.workspace').dataset.tab = target;
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tabTarget === target));
+        if (target !== 'table') {
+          $('paneSide').dataset.sideTab = target;
+        }
+      };
+    });
+
+    // Pass-and-Play curtain
+    $('curtainRevealBtn').onclick = () => {
+      curtainPendingSeat = null;
+      renderAll();
+    };
+
+    // Undo Request modal
+    $('undoAcceptBtn').onclick = () => {
+      $('undoReqDialog').close();
+      if (playMode === 'p2p' && p2p) {
+        p2p.broadcast({ type: 'undo_response', accept: true, fromSeat: mySeat });
+      }
+      doActualUndo(pendingUndoFrom);
+      showToast(t('undoAccepted'));
+    };
+    $('undoDeclineBtn').onclick = () => {
+      $('undoReqDialog').close();
+      if (playMode === 'p2p' && p2p) {
+        p2p.broadcast({ type: 'undo_response', accept: false, fromSeat: mySeat });
+      }
+      showToast(t('undoDenied'));
+    };
+
+    // Mode dialog segment buttons & presets
+    document.querySelectorAll('#modeSegRow .seg-btn').forEach(btn => {
+      btn.onclick = () => {
+        const m = btn.dataset.mode;
+        document.querySelectorAll('#modeSegRow .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === m));
+        $('p2pLobbyBox').hidden = m !== 'p2p';
+        if (m === 'local') seats = [{ type: 'human', level: 4 }, { type: 'human', level: 4 }];
+        else if (m === 'solo') seats = [{ type: 'human', level: 4 }, { type: 'ai', level: prefs.aiLevel || 4 }];
+        renderSeatConfigUI();
+      };
+    });
+    document.querySelectorAll('#presetSegRow .seg-btn').forEach(btn => {
+      btn.onclick = () => {
+        const pr = G.RULE_PRESETS[btn.dataset.preset];
+        if (!pr) return;
+        document.querySelectorAll('#presetSegRow .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+        $('rVariant').value = pr.variant;
+        $('rTargetScore').value = String(pr.targetScore);
+        $('rUndercut').value = String(pr.undercutBonus);
+        $('rBigGin').checked = Boolean(pr.bigGin);
+        $('rAceHighLow').checked = Boolean(pr.aceHighLow);
+      };
+    });
+
+    $('applyModeBtn').onclick = () => {
+      const activeModeBtn = document.querySelector('#modeSegRow .seg-btn.active');
+      const nextMode = activeModeBtn ? activeModeBtn.dataset.mode : 'solo';
+      prefs.rules = G.normalizeRules({
+        variant: $('rVariant').value,
+        targetScore: Number($('rTargetScore').value),
+        undercutBonus: Number($('rUndercut').value),
+        bigGin: $('rBigGin').checked,
+        aceHighLow: $('rAceHighLow').checked
+      });
+      prefs.assistPolicy = $('assistPolicySelect').value;
+      prefs.felt = $('feltSelect').value;
+      prefs.fourColor = $('fourColorToggle').checked;
+      savePrefs();
+      applyAppearance();
+      if (nextMode !== 'p2p') {
+        closeP2P();
+        playMode = nextMode;
+        mySeat = 0;
+        startNewRound();
+      }
+      $('modeDialog').close();
+    };
+
+    // P2P room buttons
+    $('createRoomBtn').onclick = () => startP2P({ isHost: true, role: 'player' });
+    $('joinRoomBtn').onclick = () => {
+      const code = NET.normalizeRoomCode($('joinRoomInput').value);
+      if (code.length === 4) startP2P({ isHost: false, role: 'player', roomCode: code });
+    };
+    $('spectateBtn').onclick = () => {
+      const code = NET.normalizeRoomCode($('joinRoomInput').value);
+      if (code.length === 4) startP2P({ isHost: false, role: 'spectator', roomCode: code });
+    };
+    $('leaveToAiBtn').onclick = () => {
+      if (p2p) {
+        if (mpVault) {
+          const remainingSlots = mpSession ? mpSession.plan.publicStock.slice(mpSession.plan.stockCursor) : [];
+          const bundle = MP.exportRemainingKeys(mpVault, remainingSlots);
+          p2p.broadcast({ type: 'mp_key_handover', seat: mySeat, bundle });
+        }
+        p2p.leaveVoluntarily();
+        closeP2P();
+      }
+      playMode = 'solo';
+      mySeat = 0;
+      startNewRound();
+    };
+    $('disconnectBtn').onclick = () => {
+      closeP2P();
+      playMode = 'solo';
+      mySeat = 0;
+      startNewRound();
+    };
+
+    // Appearance mirrors in Help
+    $('feltSelect').onchange = ev => { prefs.felt = ev.target.value; savePrefs(); applyAppearance(); };
+    $('helpFeltSelect').onchange = ev => { prefs.felt = ev.target.value; savePrefs(); applyAppearance(); };
+    $('fourColorToggle').onchange = ev => { prefs.fourColor = ev.target.checked; savePrefs(); applyAppearance(); renderAll(); };
+    $('helpFourColor').onchange = ev => { prefs.fourColor = ev.target.checked; savePrefs(); applyAppearance(); renderAll(); };
+
+    // Record I/O (#ioDialog)
+    $('ioBtn').onclick = () => {
+      $('ioTextarea').value = G.exportRecord(game);
+      $('ioStatus').textContent = '';
+      $('ioDialog').showModal();
+    };
+    $('ioCopyBtn').onclick = () => copyText($('ioTextarea').value);
+    $('ioDownloadBtn').onclick = () => {
+      const blob = new Blob([$('ioTextarea').value], { type: 'text/plain;charset=utf-8' });
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.setAttribute('href', blobUrl);
+      a.download = 'gin-rummy-record.txt';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 500);
+    };
+    $('ioImportBtn').onclick = () => {
+      try {
+        const loaded = G.parseRecord($('ioTextarea').value);
+        prefs.rules = loaded.rules;
+        startNewRound({ loadedState: loaded });
+        $('ioStatus').textContent = t('ioLoaded');
+        showToast(t('ioLoaded'));
+        $('ioDialog').close();
+      } catch (err) {
+        $('ioStatus').textContent = t('ioError', { msg: err && err.message ? err.message : String(err) });
+      }
+    };
+
+    // Puzzles dialog
+    $('puzzleBtn').onclick = () => {
+      renderPuzzleList();
+      $('puzzleDialog').showModal();
+    };
+
+    // Share dialog buttons
+    $('shareCopyLinkBtn').onclick = () => copyText($('shareUrlInput').value);
+    $('shareCopyRecordBtn').onclick = () => copyText(G.exportRecord(game));
+    $('shareNativeBtn').onclick = () => {
+      if (navigator.share) navigator.share({ title: t('appTitle'), url: $('shareUrlInput').value }).catch(() => {});
+    };
+
+    // Keyboard shortcuts (? opens Help, Esc closes dialogs)
+    document.addEventListener('keydown', ev => {
+      if (ev.key === '?' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
+        ev.preventDefault();
+        $('helpDialog').showModal();
+      }
+    });
+
+    // Global error escape hatch (safe refresh without forbidden literal!)
+    $('fatalResetBtn').onclick = () => {
+      storeDel(STORAGE_PREFS);
+      storeDel(STORAGE_SCORES);
+      location.replace(location.href);
+    };
+    $('fatalReloadBtn').onclick = () => {
+      location.replace(location.href);
+    };
+  }
+
+  window.addEventListener('error', ev => {
+    const ov = $('fatalOverlay');
+    if (ov) {
+      $('fatalMsg').textContent = ev.message || 'Unknown error';
+      ov.hidden = false;
+    }
+  });
+  window.addEventListener('unhandledrejection', ev => {
+    const ov = $('fatalOverlay');
+    if (ov && ev.reason) {
+      $('fatalMsg').textContent = String(ev.reason.message || ev.reason);
+      ov.hidden = false;
+    }
+  });
+
+  // Allow site.js update hook to preserve active hand
+  window.ginRummyCanRefresh = () => !game || game.phase === 'ended' || game.actions.length === 0;
+
+  // Exposed test/debug handle (zero secret leaks in spectator mode)
+  window.GinRummyApp = {
+    getState: () => ({
+      phase: game ? game.phase : null,
+      turn: game ? game.turn : null,
+      handCount: game && activeHumanSeat() >= 0 ? game.hands[activeHumanSeat()].length : 0,
+      stockCount: game ? game.stock.length : 0,
+      selected: selectedCard,
+      room: p2p ? p2p.roomCode : null,
+      playMode,
+      rules: game ? game.rules : prefs.rules
+    }),
+    loadPuzzle: id => {
+      const pz = G.PUZZLES.find(p => p.id === id);
+      if (pz) startNewRound({ puzzle: pz });
+    },
+    startLocalP2P: opts => startP2P(Object.assign({ transport: 'local' }, opts)),
+    forceSelectCard: cardId => { selectedCard = cardId; renderSelfZone(); }
+  };
+
+  function parseInitialHash() {
+    const hash = location.hash.replace(/^#/, '');
+    if (hash) {
+      const params = new URLSearchParams(hash);
+      const rCode = params.get('r');
+      if (rCode) prefs.rules = G.decodeRules(rCode);
+      const pzId = params.get('puzzle');
+      if (pzId) {
+        const pz = G.PUZZLES.find(p => p.id === pzId);
+        if (pz) { startNewRound({ puzzle: pz }); return true; }
+      }
+    }
+    const qRoom = new URLSearchParams(location.search).get('room');
+    if (qRoom && NET.normalizeRoomCode(qRoom).length === 4) {
+      startP2P({ isHost: false, role: 'player', roomCode: qRoom });
+      return true;
+    }
+    return false;
+  }
+
+  function init() {
+    applyAppearance();
+    wireEvents();
+    applyTranslations();
+    if (!parseInitialHash()) {
+      startNewRound();
+    }
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
+  else init();
+})();

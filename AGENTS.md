@@ -1,0 +1,24 @@
+# Gin Rummy (`gin-rummy`) 專案規範
+
+- 遵循上層 [webApp 工作區規範](../AGENTS.md)、[webapp-kit 共用規範](../webapp-kit/AGENTS.md)、[撲克牌類遊戲共通規範](../webapp-kit/docs/POKER-GAME-SPEC.md) 與 [撲克牌類共享知識庫](../webapp-kit/docs/KNOWLEDGE-POKER.md)。
+- 專案為撲克牌類家族第 10 款壓軸作品（2 人單挑標準 52 張撲克），沿用家族四件套：`poker-cards.js`、`mental-poker.js`、`p2p-net.js`（獨立前綴 `taione-gin-`）、`qr.js`。
+- **專案例外與特化設計**：
+  - 本作為 2 人單挑撲克，桌機為單頁雙欄（左牌桌＋右 3 頁籤：`記牌 / 紀錄 / 評估`），手機 `≤ 959px` 為滿版牌桌搭底部 4 輕分頁（`牌桌 / 記牌 / 紀錄 / 評估`），「記牌」矩陣醒目標示對手撿走過的公開牌。
+  - 首發處於 GitHub 建倉冷卻期，先完成本機 Git `main` 提交並於 [docs/HANDOFF.md](docs/HANDOFF.md) 記錄一鍵補發布指令；未經確認暫不執行 `gh repo create` 或推送遠端。
+- **驗證指令**：
+  - `node tools/offline.mjs`
+  - `node --test tools/verify.mjs`
+  - `node tools/test-differential.mjs`
+  - `node tools/test-properties.mjs`
+  - `node tools/calibrate-levels.mjs --deals 150`
+  - `node tools/test-mutation.mjs`
+  - `node tools/test-crypto-p2p.mjs`
+  - `node tools/test-e2e-edge.mjs`
+- **靜態檢查避坑紅線**：
+  - 全專案（含註解）禁用 `location.reload`（改用 `location.replace(location.href)`）。
+  - 禁用「重做」（統一用「前進」）與「讓子」。
+  - `app.js` 避開 `data-text="browserUpdates"`、`WebSocket` 字面字串；變數避開 `src`/`href`。
+  - `offline.html` 排除 `site.js`、`download.js`、`versions.js`、`p2p-net.js`，保留 R042 `moreAppsLink` 單一白名單外連。
+  - `locales.js` 中文偵測先判 `zh-hant`/`zh-hans` 再判地區；`updates` 必含 `checkUpdate`；`downloadHelp` 與 `fixedVersion` 必含 `HTML`。
+  - `tools/directory-names.json` 的 `en`/`fr`/`tr` 勿與 `gin-rummy` 同名。
+  - 零和結算分數取反必經 `negZero()` 防 `-0`。

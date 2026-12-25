@@ -1,0 +1,271 @@
+// Gate 6: Real Headless Microsoft Edge CDP Dual-Viewport & Dual-Tab P2P E2E Verification
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, resolve, join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { isAllowedPreviewFile } from './preview.mjs';
+
+const EDGE_PATHS = [
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+];
+const BROWSER = EDGE_PATHS.find(p => existsSync(p));
+if (!BROWSER) throw new Error('No Chromium/Edge binary found for E2E.');
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml'
+};
+
+function startStaticServer(rootDir) {
+  const server = createServer(async (req, res) => {
+    const p = new URL(req.url, 'http://127.0.0.1').pathname;
+    const file = p === '/' ? 'index.html' : p.slice(1);
+    if (isAllowedPreviewFile(file)) {
+      try {
+        const data = await readFile(join(rootDir, file));
+        res.writeHead(200, { 'Content-Type': TYPES[extname(file)] || 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(data);
+        return;
+      } catch { /* fallthrough */ }
+    }
+    res.writeHead(404).end();
+  });
+  return new Promise(r => server.listen(0, '127.0.0.1', () => r({ server, url: `http://127.0.0.1:${server.address().port}/` })));
+}
+
+class CDPClient {
+  constructor(wsUrl) {
+    this.ws = new globalThis.WebSocket(wsUrl);
+    this.id = 0;
+    this.pending = new Map();
+    this.ready = new Promise((res, rej) => {
+      this.ws.addEventListener('open', res, { once: true });
+      this.ws.addEventListener('error', rej, { once: true });
+    });
+    this.ws.addEventListener('message', ev => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && this.pending.has(msg.id)) {
+        const { res, rej } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) rej(new Error(msg.error.message));
+        else res(msg.result);
+      }
+    });
+  }
+  send(method, params = {}) {
+    const id = ++this.id;
+    return new Promise((res, rej) => {
+      this.pending.set(id, { res, rej });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async eval(expr) {
+    const r = await this.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+    if (r.exceptionDetails) throw new Error('Eval error: ' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
+    return r.result?.value;
+  }
+  close() { try { this.ws.close(); } catch { /* ignore */ } }
+}
+
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const rootDir = resolve('.');
+const { server, url } = await startStaticServer(rootDir);
+const userData = mkdtempSync(join(tmpdir(), 'gin-edge-'));
+const debugPort = 9322 + Math.floor(Math.random() * 400);
+const proc = spawn(BROWSER, [
+  '--headless=new', '--disable-gpu', '--no-sandbox',
+  `--remote-debugging-port=${debugPort}`,
+  `--user-data-dir=${userData}`,
+  'about:blank'
+], { stdio: 'ignore' });
+
+async function getJSON(u) {
+  for (let i = 0; i < 40; i++) {
+    try { const r = await fetch(u); if (r.ok) return r.json(); } catch { /* retry */ }
+    await wait(150);
+  }
+  throw new Error('CDP endpoint timeout: ' + u);
+}
+
+async function openTab(targetUrl) {
+  const res = await fetch(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent(targetUrl)}`, { method: 'PUT' });
+  const info = await res.json();
+  const c = new CDPClient(info.webSocketDebuggerUrl);
+  await c.ready;
+  await c.send('Runtime.enable');
+  await c.send('Page.enable');
+  return { client: c, id: info.id };
+}
+
+try {
+  await getJSON(`http://127.0.0.1:${debugPort}/json/version`);
+  const errors = [];
+
+  function watchErrors(client, label) {
+    client.ws.addEventListener('message', ev => {
+      const m = JSON.parse(ev.data);
+      if (m.method === 'Runtime.exceptionThrown') {
+        errors.push(`[${label}] exception: ${m.params?.exceptionDetails?.text}`);
+      }
+      if (m.method === 'Runtime.consoleAPICalled' && m.params?.type === 'error') {
+        errors.push(`[${label}] console.error: ${JSON.stringify(m.params.args)}`);
+      }
+    });
+  }
+
+  // ---- 1. Desktop 1280x800 single-page dual-pane ----
+  const desk = await openTab(url + '?lang=zh-TW');
+  watchErrors(desk.client, 'desktop');
+  await desk.client.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await wait(800);
+
+  const dInfo = await desk.client.eval(`({
+    lang: document.documentElement.lang,
+    version: document.getElementById('version')?.textContent,
+    overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+    hasSide: getComputedStyle(document.querySelector('.pane-side')).display !== 'none',
+    mobileTabsHidden: getComputedStyle(document.querySelector('.mobile-tabs')).display === 'none',
+    handSvgCount: document.querySelectorAll('#playerHand svg.pcard-svg').length,
+    undoText: document.getElementById('undoBtn')?.textContent,
+    fwdText: document.getElementById('redoBtn')?.textContent,
+    moreAppsHref: document.getElementById('moreAppsLink')?.href
+  })`);
+  assert.equal(dInfo.lang, 'zh-TW');
+  assert.match(dInfo.version, /^v\d{3,} by TaiOne$/);
+  assert.equal(dInfo.overflow, false, 'Desktop horizontal overflow!');
+  assert.equal(dInfo.hasSide, true, 'Desktop dual-pane side column missing!');
+  assert.equal(dInfo.mobileTabsHidden, true, 'Mobile tabs must hide on desktop!');
+  assert.equal(dInfo.handSvgCount, 10, 'Initial hand must show 10 pure SVG cards');
+  assert.match(dInfo.undoText, /悔棋/);
+  assert.match(dInfo.fwdText, /前進/);
+  assert.doesNotMatch(dInfo.fwdText, /重做/);
+  assert.equal(dInfo.moreAppsHref, 'https://peterkuo.github.io/webApps/');
+
+  // Check Tracker 52-card matrix & Opponent pickup highlight on pz1-safe-discard
+  await desk.client.eval(`window.GinRummyApp.loadPuzzle('pz1-safe-discard')`);
+  await wait(250);
+  await desk.client.eval(`document.getElementById('sideTabTracker').click()`);
+  await wait(150);
+  const trackerInfo = await desk.client.eval(`({
+    cells: document.querySelectorAll('#deckMatrix .dm-cell').length,
+    oppPickedCells: document.querySelectorAll('#deckMatrix .dm-cell.opp-picked').length
+  })`);
+  assert.equal(trackerInfo.cells, 52, 'Tracker matrix must have 52 cells');
+  assert.equal(trackerInfo.oppPickedCells, 1, 'Opponent picked ♥7 must highlight in matrix!');
+
+  // Toggle Evaluation panel ("◎ 評估")
+  await desk.client.eval(`document.getElementById('sideTabEval').click(); document.getElementById('evalToggleBtn').click()`);
+  await wait(300);
+  const evalText = await desk.client.eval(`document.getElementById('evalBody').textContent`);
+  assert.ok(evalText.length > 15, 'Eval panel should populate');
+
+  // Share QR <svg> check
+  await desk.client.eval(`document.getElementById('shareBtn').click()`);
+  await wait(250);
+  const qrCheck = await desk.client.eval(`(() => {
+    const svg = document.querySelector('#shareQrBox svg');
+    if (!svg) return { ok: false };
+    const r = svg.getBoundingClientRect();
+    return { ok: r.width >= 100 && r.height >= 100 && !!svg.querySelector('path'), w: r.width, h: r.height };
+  })()`);
+  assert.equal(qrCheck.ok, true, 'QR <svg> must render visibly');
+  await desk.client.eval(`document.getElementById('shareDialog').close()`);
+
+  // Play Big Gin puzzle -> Undo -> Forward -> Record I/O roundtrip
+  await desk.client.eval(`window.GinRummyApp.loadPuzzle('pz6-big-gin')`);
+  await wait(200);
+  await desk.client.eval(`document.getElementById('bigGinBtn').click()`);
+  await wait(250);
+  const endRes = await desk.client.eval(`({
+    phase: window.GinRummyApp.getState().phase,
+    resVisible: !document.getElementById('roundResult').hidden,
+    fatal: !document.getElementById('fatalOverlay').hidden
+  })`);
+  assert.equal(endRes.fatal, false, 'Fatal overlay must stay hidden');
+  assert.equal(endRes.phase, 'ended');
+  assert.equal(endRes.resVisible, true);
+
+  await desk.client.eval(`document.getElementById('undoBtn').click()`);
+  await wait(150);
+  assert.equal(await desk.client.eval(`window.GinRummyApp.getState().phase`), 'discard');
+  await desk.client.eval(`document.getElementById('redoBtn').click()`);
+  await wait(150);
+  assert.equal(await desk.client.eval(`window.GinRummyApp.getState().phase`), 'ended');
+
+  await desk.client.eval(`document.getElementById('ioBtn').click()`);
+  await wait(150);
+  const recTxt = await desk.client.eval(`document.getElementById('ioTextarea').value`);
+  assert.match(recTxt, /^GIN-RUMMY-RECORD v1/);
+  await desk.client.eval(`document.getElementById('ioImportBtn').click()`);
+  await wait(200);
+  assert.equal(await desk.client.eval(`window.GinRummyApp.getState().phase`), 'ended');
+
+  // ---- 2. Mobile 390x844 full-viewport + 4 tabs preserve selected card + 0px overflow ----
+  const mob = await openTab(url + '?lang=zh-TW');
+  watchErrors(mob.client, 'mobile');
+  await mob.client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await wait(700);
+  await mob.client.eval(`window.GinRummyApp.loadPuzzle('pz1-safe-discard')`);
+  await wait(250);
+  const mOverflow0 = await mob.client.eval(`document.documentElement.scrollWidth - window.innerWidth`);
+  assert.ok(mOverflow0 <= 0, `Mobile table overflow: ${mOverflow0}px`);
+
+  // Select 1 card, switch Tracker -> Record -> Eval -> Table, assert preserved & 0px overflow
+  await mob.client.eval(`document.querySelector('#playerHand .card-btn').click()`);
+  await wait(120);
+  const selBefore = await mob.client.eval(`window.GinRummyApp.getState().selected`);
+  assert.ok(selBefore !== null && selBefore >= 0);
+
+  for (const tid of ['tabTracker', 'tabRecord', 'tabEval', 'tabTable']) {
+    await mob.client.eval(`document.getElementById('${tid}').click()`);
+    await wait(150);
+    const ov = await mob.client.eval(`document.documentElement.scrollWidth - window.innerWidth`);
+    assert.ok(ov <= 0, `Mobile overflow on ${tid}: ${ov}px`);
+  }
+  const selAfter = await mob.client.eval(`window.GinRummyApp.getState().selected`);
+  assert.equal(selAfter, selBefore, 'Switching mobile 4 tabs must preserve selected card!');
+
+  // ---- 3. Dual-window same-browser P2P (SRA Mode A 10x2 + Mode B upcard!) ----
+  const host = await openTab(url + '?lang=en');
+  const guest = await openTab(url + '?lang=en');
+  watchErrors(host.client, 'p2p-host');
+  watchErrors(guest.client, 'p2p-guest');
+  await wait(500);
+  await host.client.eval(`window.GinRummyApp.startLocalP2P({ isHost: true, roomCode: 'GN99', role: 'player' })`);
+  await wait(500);
+  await guest.client.eval(`window.GinRummyApp.startLocalP2P({ isHost: false, roomCode: 'GN99', role: 'player' })`);
+  await wait(700);
+  const p2pHost = await host.client.eval(`window.GinRummyApp.getState()`);
+  const p2pGuest = await guest.client.eval(`window.GinRummyApp.getState()`);
+  assert.equal(p2pHost.room, 'GN99');
+  assert.equal(p2pGuest.room, 'GN99');
+  assert.equal(p2pGuest.handCount, 10, 'P2P guest must receive 10 private cards');
+  assert.equal(p2pHost.stockCount, 31, 'Remaining stock must be 31 cards after opening upcard');
+
+  // ---- 4. Standalone offline.html (file://) smoke ----
+  const offUrl = 'file:///' + join(rootDir, 'offline.html').replaceAll('\\', '/');
+  const off = await openTab(offUrl);
+  watchErrors(off.client, 'offline');
+  await wait(500);
+  const offCards = await off.client.eval(`document.querySelectorAll('#playerHand svg.pcard-svg').length`);
+  assert.equal(offCards, 10, 'offline.html must render 10 playable cards via file://');
+
+  assert.equal(errors.length, 0, 'Browser errors detected:\n' + errors.join('\n'));
+  console.log(`PASS e2e-edge: desktop(1280x800)=0px, mobile(390x844)=${mOverflow0}px, 4-tabs-keep-sel=OK, opp-pick-matrix=1, qr-svg=${qrCheck.w}x${qrCheck.h}, big-gin/undo/fwd/io=OK, p2p-dual-tab=OK, offline-file=OK, errors=0`);
+  desk.client.close(); mob.client.close(); host.client.close(); guest.client.close(); off.client.close();
+} catch (err) {
+  console.error('FAIL e2e-edge:', err);
+  process.exitCode = 1;
+} finally {
+  try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+  server.close();
+  await wait(250);
+  try { rmSync(userData, { recursive: true, force: true }); } catch { /* ignore */ }
+  process.exit(process.exitCode || 0);
+}
