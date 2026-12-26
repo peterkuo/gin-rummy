@@ -4,8 +4,8 @@
 撲克牌類家族第 10 款壓軸作品「金拉米（Gin Rummy Classic）」，提供全球最經典 2 人單挑撲克牌對決（單人對電腦 Lv.1–6 / 2 人同機傳玩防偷窺 / 2 人線上 P2P 加密對戰＋最多 8 人唯讀觀戰）。
 
 ## 當前進度與 Git 狀態
-- 版本：`v001`（本機獨立 Git 儲存庫，分支 `main`，待冷卻期結束後補建 GitHub 儲存庫並發布）
-- 工作區狀態：完成全功能實作、`offline.html` 建置、6 道品質驗收與文件；即將完成本機初始提交。
+- 版本：`v002`（本機獨立 Git 儲存庫，分支 `main`，已推至 `origin/main`；尚未登錄 `webApps` 公開清單）
+- 工作區狀態：完成 `docs/REVIEW.md` Top 3 與關鍵 Bug 修繕、重建 `offline.html` 並通過全套自動化測試與無頭瀏覽器 E2E。
 - **暫緩事項（冷卻策略）**：依總控指示**暫未執行 `gh repo create`**、未推送遠端、未登錄 `webApps`。
 
 ## 一鍵補發布指令（待冷卻期結束由總控或專屬窗口執行）
@@ -63,3 +63,10 @@ node C:\projects\webApp\webapp-kit\tools\publish-app.mjs gin-rummy --sync
   8. `app.js`：補齊 `stockCount ?? stock.length` 讀取、Undo/Forward 單調遞增 `seq`/`controllerEpoch`、`aiTimer` 綁定 `roundId`/`seq`/`controllerEpoch`、集中式 `cleanup()` + `resetRemoteSeatsToAi()`、`sanitizeScoreBucket` + `roundScoreRecorded` 防重複計分，以及脫敏視角停用 `exportRecord`。
 - **驗證全過**：`offline.mjs`、`state-test.mjs`（1000 games, 0 errors）、`verify.mjs`（16/16）、`stability-lint.mjs`（0 error / 0 warn）、`test-differential.mjs`、`test-properties.mjs`、`test-crypto-p2p.mjs`、`test-e2e-edge.mjs` 全數通過。
 - `[KNOWN_BUGS_CANDIDATE]` 客端或回放使用 `forcedCard`／指定抽牌覆寫牌堆時若僅寫 `if (idx !== -1) stock.splice(idx, 1)`，會在佔位牌池碰撞時靜默重複發牌破壞守恆 -> 必於 `idx === -1` 直接拋錯，P2P 客端改為唯讀同步房主脫敏快照，並同步遮罩 `lastAction.card` 等最後動作中的暗抽牌欄位。
+
+## 2026-12-26 `docs/REVIEW.md` Top 3 與關鍵 Bug 修繕（`v002`）
+- **手機端核心工具列常駐（R100 44px 熱區）**：將 `.side-toolbar`（`↶ 悔棋 │ ↷ 前進`、`◎ 評估`、`↺ 新一局`、`☰ 模式`）抽離 `#paneSide`，桌機透過 CSS Grid 維持右欄頂部配置，手機 `≤ 959px` 在「牌桌」等全部分頁常駐頂部且按鈕高度 ≥ 44px、0px 水平溢出。
+- **P2P 觀戰同步與交接修補**：Host 開新局時同步廣播 `spectator_sync`（附 `fresh: true`）給在線觀戰者，觀戰端新增 `awaitingRemoteSync` 避免被本地舊局 `seq` 擋掉；補齊 `#applyModeBtn` 切至 P2P 分頁自動建房／加入與 Guest 端 `#leaveToAiBtn` 交接給 AI 流程；移除死碼（`mpDeck`、`applyHelpSectionsHtml`）並將 P2P 說明與徽章改為誠實白話（「房主協作發牌＋局後 SRA 公開驗牌」）。
+- **出牌流暢度與防呆（R099）**：11 張牌可 Knock／Gin 時常駐顯示 `#knockBtn`／`#ginBtn`（未選對牌時首點自動預選最佳牌並 Toast 提示確認）；新增桌機雙擊手牌直接棄牌；修正 `#sortBtn` 支援 `custom` 標籤並保存偏好；為 `#resetScoreBtn` 與局中 `#newRoundBtn` 加上兩段式防誤觸確認。
+- **80/20 減法與賣點曝光**：移除 `#modeDialog` 重複的外觀設定（統一收在 `?` `#helpDialog`），將 10 題策略殘局 `#puzzleBtn` 移至牌桌頂部 `.table-meta-bar` 顯眼位置。
+- **驗證全過**：`offline.mjs`、`verify.mjs`（16/16）、`test-differential.mjs`、`test-properties.mjs`、`test-crypto-p2p.mjs`、`state-test.mjs`（1000 games, 0 errors）、`stability-lint.mjs`（0 error / 0 warn）、`stability-smoke.mjs`（5/5 gates）、`test-e2e-edge.mjs`（含手機工具列 ≥44px、Knock 自動預選與三視窗 P2P 觀戰同步實測，0 errors）。

@@ -3,7 +3,7 @@
 Play online: https://peterkuo.github.io/gin-rummy/
 Explore more apps: https://peterkuo.github.io/webApps/
 
-A minimalist, zero-dependency 2-player **Gin Rummy** web app featuring an exact optimal Meld & Deadwood solver, cross-meld chained layoff engine, calibrated Lv.1–Lv.6 AI, live 52-card tracker, real-time evaluation (`◎ Eval`), classic variants (Standard, Oklahoma, Straight Gin), 10 strategy puzzles, zero-trust Mental Poker (SRA) P2P multiplayer, 18 languages, and a portable offline HTML file.
+A minimalist, zero-dependency 2-player **Gin Rummy** web app featuring an exact optimal Meld & Deadwood solver, cross-meld chained layoff engine, calibrated Lv.1–Lv.6 AI, live 52-card tracker, real-time evaluation (`◎ Eval`), classic variants (Standard, Oklahoma, Straight Gin), 10 strategy puzzles, host-coordinated Mental Poker (SRA) P2P with post-round verification, 18 languages, and a portable offline HTML file.
 
 ## Features
 
@@ -25,7 +25,7 @@ A minimalist, zero-dependency 2-player **Gin Rummy** web app featuring an exact 
   - **◎ Evaluation** showing optimal melds, draw vs pickup EV, discard safety risk, Knock vs Hold EV, and win rate calibrated to opponent level.
 - **Undo / Forward**: Always granted freely vs AI; human-to-human consent request in Pass & Play / P2P (`↶ Undo │ ↷ Forward`).
 - **Game Records & Puzzles**: `GIN-RUMMY-RECORD v1` export, `.txt` download, manual paste restore, and 10 strategy/endgame puzzles with direct share links & QR.
-- **Zero-Trust P2P Fairness**: Pure JS 257-bit **Mental Poker (SRA)** commutative encryption (`Mode A` 10×2 private hands + `Mode B` progressive stock flips) with post-round proof verification, 90s reconnect window, key handover to AI on voluntary leave, and safe settlement on timeout. AI seats in P2P run transparently on the host device.
+- **P2P Fairness & Verification**: Pure JS 257-bit **Mental Poker (SRA)** host-coordinated dealing with automatic post-round proof verification, 90s reconnect window, AI takeover on voluntary leave, and safe settlement on timeout. AI seats in P2P run transparently on the host device.
 - **Pure SVG Cards & Ergonomics**: Crisp corner indices, classic red/black & 4-color suit toggle, 4 felt themes, desktop dual-pane single-page layout (`1280×800`), mobile full-viewport layout with 4 bottom tabs (`390×844`, 0px horizontal overflow), automatic meld grouping + manual drag-to-reorder.
 - **Casual Entertainment Only**: Virtual scores only; zero real-money wagering, deposits, or prizes.
 

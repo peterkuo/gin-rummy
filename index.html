@@ -36,7 +36,7 @@
       <div class="brand-row">
         <h1 id="appTitle" class="app-title" data-text="appTitle">Gin Rummy Classic</h1>
         <span id="modeBadge" class="mode-badge" data-text="modeSolo">Solo vs AI</span>
-        <span id="version" class="version-tag" dir="ltr">v001 by TaiOne</span>
+        <span id="version" class="version-tag" dir="ltr">v002 by TaiOne</span>
       </div>
       <div class="top-controls">
         <select id="levelSelect" class="ctrl-select level-select" aria-label="AI Difficulty"></select>
@@ -58,7 +58,10 @@
         <div id="tableFelt" class="table-felt">
           <!-- Compact Table Meta Strip -->
           <div class="table-meta-bar">
-            <span id="ruleTag" class="rule-tag">Standard · ≤10</span>
+            <div class="meta-badges-left">
+              <span id="ruleTag" class="rule-tag">Standard · ≤10</span>
+              <button id="puzzleBtn" type="button" class="table-puzzle-btn" aria-haspopup="dialog" data-text="puzzles">Puzzles</button>
+            </div>
             <div class="meta-badges-right">
               <span id="cryptoBadge" class="crypto-badge" hidden></span>
               <span id="hostAiBadge" class="host-ai-badge" hidden></span>
@@ -145,19 +148,20 @@
         </div>
       </section>
 
-      <!-- Right Column: Controls, Match Scoreboard, Side Tabs (Tracker / Record / Eval) -->
-      <aside id="paneSide" class="pane-side" data-side-tab="tracker">
-        <!-- Primary Game Toolbar -->
-        <div class="side-toolbar">
-          <div class="undo-group">
-            <button id="undoBtn" type="button" class="tool-btn" data-text="undo">↶ Undo</button>
-            <span class="undo-sep" aria-hidden="true">│</span>
-            <button id="redoBtn" type="button" class="tool-btn" data-text="forward">↷ Forward</button>
-          </div>
-          <button id="evalToggleBtn" type="button" class="tool-btn eval-btn" aria-pressed="false" data-text="evalBtn">◎ Eval</button>
-          <button id="newRoundBtn" type="button" class="tool-btn" data-text="newRound">↺ New</button>
-          <button id="modeBtn" type="button" class="tool-btn" aria-haspopup="dialog" data-text="modeMenu">☰ Mode</button>
+      <!-- Primary Game Toolbar (Always visible across Desktop & all Mobile tabs) -->
+      <div class="side-toolbar">
+        <div class="undo-group">
+          <button id="undoBtn" type="button" class="tool-btn" data-text="undo">↶ Undo</button>
+          <span class="undo-sep" aria-hidden="true">│</span>
+          <button id="redoBtn" type="button" class="tool-btn" data-text="forward">↷ Forward</button>
         </div>
+        <button id="evalToggleBtn" type="button" class="tool-btn eval-btn" aria-pressed="false" data-text="evalBtn">◎ Eval</button>
+        <button id="newRoundBtn" type="button" class="tool-btn" data-text="newRound">↺ New</button>
+        <button id="modeBtn" type="button" class="tool-btn" aria-haspopup="dialog" data-text="modeMenu">☰ Mode</button>
+      </div>
+
+      <!-- Right Column: Match Scoreboard, Side Tabs (Tracker / Record / Eval) -->
+      <aside id="paneSide" class="pane-side" data-side-tab="tracker">
 
         <!-- Scoreboard -->
         <section class="side-card panel-score" aria-label="Scoreboard">
@@ -203,7 +207,6 @@
             <h2 data-text="moveRecord">Move Record</h2>
             <div class="head-actions">
               <button id="ioBtn" type="button" class="mini-btn" aria-haspopup="dialog" data-text="recordIO">Save / Load</button>
-              <button id="puzzleBtn" type="button" class="mini-btn" aria-haspopup="dialog" data-text="puzzles">Puzzles</button>
             </div>
           </div>
           <ol id="moveLog" class="move-log" aria-live="off"></ol>
@@ -274,7 +277,7 @@
           </select>
         </div>
         <div id="p2pLobbyBox" class="p2p-box" hidden>
-          <p class="hint-note" data-text="p2pCryptoNote">Zero-trust Mental Poker (SRA) Mode A hand deal + Mode B progressive stock flip. AI seats run transparently on the host device.</p>
+          <p class="hint-note" data-text="p2pCryptoNote">Host-coordinated Mental Poker (SRA) deal with automatic post-round verification. AI seats run transparently on the host device.</p>
           <div class="p2p-row">
             <button id="createRoomBtn" type="button" class="act-btn primary" data-text="createRoom">Create Room</button>
             <input id="joinRoomInput" class="text-input room-input" type="text" maxlength="4" placeholder="ABCD" aria-label="Room code">
@@ -284,7 +287,7 @@
           <div class="field-row">
             <label for="p2pTransportSelect" data-text="transportLabel">Transport</label>
             <select id="p2pTransportSelect" class="ctrl-select">
-              <option value="webrtc" data-text="transportWebrtc">WebRTC (PeerJS Cloud)</option>
+              <option value="webrtc" data-text="transportWebrtc">Online P2P (WebRTC)</option>
               <option value="local" data-text="transportLocal">Same-Browser Tabs</option>
             </select>
           </div>
@@ -327,21 +330,6 @@
           </label>
           <label class="switch-row"><input id="rBigGin" type="checkbox" checked><span data-text="ruleBigGin">Big Gin (11 cards, +31)</span></label>
           <label class="switch-row"><input id="rAceHighLow" type="checkbox"><span data-text="ruleAceHighLow">Ace High &amp; Low (Q-K-A)</span></label>
-        </div>
-      </div>
-
-      <div class="form-section">
-        <h3 data-text="appearance">Appearance</h3>
-        <div class="rules-grid">
-          <label class="field-check"><span data-text="feltTheme">Table felt</span>
-            <select id="feltSelect" class="ctrl-select">
-              <option value="pine" data-text="feltPine">Pine Green</option>
-              <option value="linen" data-text="feltLinen">Warm Linen</option>
-              <option value="navy" data-text="feltNavy">Deep Navy</option>
-              <option value="dark" data-text="feltDark">Low-Glare Dark</option>
-            </select>
-          </label>
-          <label class="switch-row"><input id="fourColorToggle" type="checkbox"><span data-text="fourColor">4-Color suits (colorblind-friendly)</span></label>
         </div>
       </div>
     </div>

@@ -157,12 +157,14 @@ button, select, input, textarea { font: inherit; color: inherit; }
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1.9fr) minmax(328px, 1fr);
-  gap: 10px;
+  grid-template-rows: auto minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 8px;
   padding: 8px 10px 10px;
   overflow: hidden;
 }
 
-.pane-table { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.pane-table { grid-column: 1; grid-row: 1 / -1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .table-felt {
   position: relative;
   flex: 1;
@@ -186,7 +188,21 @@ button, select, input, textarea { font: inherit; color: inherit; }
   flex-wrap: wrap;
   font-size: 0.72rem;
 }
-.meta-badges-right { display: flex; gap: 5px; flex-wrap: wrap; }
+.meta-badges-left, .meta-badges-right { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.table-puzzle-btn {
+  padding: 2px 9px;
+  min-height: 26px;
+  border-radius: 999px;
+  background: rgba(229, 184, 85, 0.22);
+  border: 1px solid rgba(229, 184, 85, 0.65);
+  color: #fde8b2;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.table-puzzle-btn:hover { background: rgba(229, 184, 85, 0.34); }
+html[data-felt="linen"] .table-puzzle-btn { background: #f6e7c4; border-color: #c99834; color: #614104; }
 .rule-tag, .crypto-badge, .host-ai-badge {
   padding: 2px 8px;
   border-radius: 999px;
@@ -561,8 +577,10 @@ html[data-felt="linen"] .ms-tag.dw { background: #fae4d4; color: #7a340f; border
 .act-btn.large { min-height: 52px; padding: 0 24px; font-size: 1rem; }
 
 /* Right Column Sidebar */
-.pane-side { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.pane-side { grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
 .side-toolbar {
+  grid-column: 2;
+  grid-row: 1;
   display: grid;
   grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1fr);
   gap: 5px;
@@ -596,6 +614,11 @@ html[data-felt="linen"] .ms-tag.dw { background: #fae4d4; color: #7a340f; border
 .tool-btn:hover:not(:disabled) { background: var(--surface-2); }
 .tool-btn:disabled { opacity: 0.42; cursor: not-allowed; }
 .eval-btn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.confirm-armed {
+  background: #fde8c8 !important;
+  border-color: #c96a1c !important;
+  color: #7d3205 !important;
+}
 
 .side-card {
   background: var(--surface);
@@ -875,8 +898,9 @@ html[data-felt="linen"] .ms-tag.dw { background: #fae4d4; color: #7a340f; border
   .level-select { flex: 0 0 auto; min-width: 72px; }
   .lang-select { flex: 1 1 auto; min-width: 7.4rem; white-space: nowrap; }
 
-  .workspace { grid-template-columns: minmax(0, 1fr); padding: 4px 6px 6px; gap: 0; }
-  .pane-side { display: none; }
+  .workspace { display: flex; flex-direction: column; padding: 4px 6px 6px; gap: 5px; }
+  .pane-table { flex: 1; min-height: 0; }
+  .pane-side { display: none; flex: 1; min-height: 0; }
   .side-tabs { display: none; }
   .workspace[data-tab="table"] .pane-table { display: flex; }
   .workspace[data-tab="tracker"] .pane-table,
@@ -925,10 +949,10 @@ html[data-felt="linen"] .ms-tag.dw { background: #fae4d4; color: #7a340f; border
   .card-btn.selected { transform: translateY(-9px); }
 
   .hand-actions { gap: 4px; }
-  .act-btn { padding: 0 8px; font-size: 0.78rem; min-height: 40px; flex: 1 1 auto; }
+  .act-btn { padding: 0 8px; font-size: 0.78rem; min-height: 44px; flex: 1 1 auto; }
   .rules-grid, .seat-config-box, .puzzle-list { grid-template-columns: minmax(0, 1fr); }
-  .side-toolbar { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1fr); }
-  .tool-btn { font-size: 0.72rem; padding: 0 4px; }
+  .side-toolbar { grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1fr); gap: 4px; }
+  .tool-btn { min-height: 44px; font-size: 0.72rem; padding: 0 4px; }
   .app-toast { inset: auto auto 56px 50%; }
 }
 

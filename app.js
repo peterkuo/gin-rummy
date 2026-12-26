@@ -98,7 +98,6 @@
   let p2p = null;
   let mySeat = 0; // -1 when spectating
   let mpSession = null; // host/local in-flight SRA session
-  let mpDeck = null; // relocked encrypted deck
   let mpVault = null; // local SRA key vault
   let mpSeatPeers = [null, null]; // peerId for seats 0/1 (host perspective)
   let mpSeatTokens = [null, null]; // reconnectToken per seat
@@ -107,6 +106,9 @@
   let reconnectTimer = null;
   let reconnectLeft = 0;
   let p2pPeerAiTakeover = [false, false];
+  let awaitingRemoteSync = false;
+  let resetScoreArmTimer = null;
+  let newRoundArmTimer = null;
   let roundId = 0;
   let reqCounter = 0;
   let roundScoreRecorded = false;
@@ -154,11 +156,6 @@
     toastTimer = setTimeout(() => {
       try { el.hidePopover(); } catch { el.hidden = true; }
     }, 1900);
-  }
-
-  function applyHelpSectionsHtml(htmlStr) {
-    // Not used directly; paragraphs use plain text with **bold** markdown safely parsed to DOM
-    return htmlStr;
   }
 
   function renderRichParagraph(el, text) {
@@ -288,10 +285,10 @@
 
   function applyAppearance() {
     document.documentElement.dataset.felt = prefs.felt || 'pine';
-    $('feltSelect').value = prefs.felt || 'pine';
-    $('helpFeltSelect').value = prefs.felt || 'pine';
-    $('fourColorToggle').checked = Boolean(prefs.fourColor);
-    $('helpFourColor').checked = Boolean(prefs.fourColor);
+    const hf = $('helpFeltSelect');
+    if (hf) hf.value = prefs.felt || 'pine';
+    const hc = $('helpFourColor');
+    if (hc) hc.checked = Boolean(prefs.fourColor);
   }
 
   // ---------- Card Color Formatting Helpers ----------
@@ -624,7 +621,7 @@
       cb.textContent = t('cryptoVerified');
     } else if (playMode === 'p2p') {
       cb.hidden = false;
-      cb.textContent = 'SRA Mode A+B';
+      cb.textContent = t('cryptoActive');
     } else {
       cb.hidden = true;
     }
@@ -795,6 +792,12 @@
       hinted: hintedCard === cardId
     });
     btn.onclick = () => onHandCardClick(cardId, forbidden);
+    btn.ondblclick = () => {
+      if (forbidden) { showToast(t('cantDiscardPicked')); return; }
+      if (isMyTurn() && game && game.phase === 'discard') {
+        commitAction(game.turn, { type: 'discard', card: cardId });
+      }
+    };
     btn.addEventListener('dragstart', () => { draggedCard = cardId; });
     btn.addEventListener('dragover', ev => ev.preventDefault());
     btn.addEventListener('drop', ev => {
@@ -819,6 +822,7 @@
     base.splice(ti, 0, fromCard);
     customOrder = base;
     prefs.sortMode = 'custom';
+    savePrefs();
     renderSelfZone();
   }
 
@@ -938,26 +942,41 @@
     drawBtn.hidden = !((isDraw || (isOpening && game.firstDrawPasses >= 2)) && stockLen() > 2);
 
     discBtn.hidden = !isDiscard;
-    let canKnockSel = false;
-    let canGinSel = false;
+    let bestGin = null;
+    let bestKnock = null;
     let selDW = null;
-    if (isDiscard && selectedCard != null && selectedCard !== game.justPickedDiscard) {
-      const rem = myHand.filter(c => c !== selectedCard);
-      if (rem.length === 10) {
-        const sol = G.solveBestMelds(rem, game.rules);
-        selDW = sol.deadwoodPoints;
-        canGinSel = selDW === 0;
-        canKnockSel = selDW > 0 && game.rules.variant !== 'straight' && selDW <= game.knockLimit;
+    let selCanGin = false;
+    let selCanKnock = false;
+    if (isDiscard) {
+      const evs = G.evaluateDiscards(myHand, game.rules, game.justPickedDiscard);
+      bestGin = evs.find(e => e.deadwoodPoints === 0) || null;
+      if (game.rules.variant !== 'straight') {
+        bestKnock = evs.find(e => e.deadwoodPoints > 0 && e.deadwoodPoints <= game.knockLimit) || null;
+      }
+      if (selectedCard != null && selectedCard !== game.justPickedDiscard) {
+        const hit = evs.find(e => e.card === selectedCard);
+        if (hit) {
+          selDW = hit.deadwoodPoints;
+          selCanGin = selDW === 0;
+          selCanKnock = selDW > 0 && game.rules.variant !== 'straight' && selDW <= game.knockLimit;
+        }
       }
     }
     const bigReady = isDiscard && game.rules.bigGin && G.canBigGin(myHand, game.rules);
     discBtn.disabled = !isDiscard || selectedCard == null || selectedCard === game.justPickedDiscard;
-    knockBtn.hidden = !canKnockSel;
-    if (canKnockSel) knockBtn.textContent = `${t('knockBtn')} (${selDW})`;
-    ginBtn.hidden = !canGinSel;
+    const showKnock = Boolean(selCanKnock || bestKnock);
+    knockBtn.hidden = !showKnock;
+    if (showKnock) {
+      const displayDW = selCanKnock ? selDW : bestKnock.deadwoodPoints;
+      knockBtn.textContent = `${t('knockBtn')} (${displayDW})`;
+    }
+    ginBtn.hidden = !(selCanGin || bestGin);
     bigGinBtn.hidden = !bigReady;
 
-    const sortLbl = prefs.sortMode === 'melds' ? t('sortMelds') : prefs.sortMode === 'rank' ? t('sortRank') : t('sortSuit');
+    const sortLbl = prefs.sortMode === 'melds' ? t('sortMelds')
+      : prefs.sortMode === 'rank' ? t('sortRank')
+      : prefs.sortMode === 'custom' ? t('sortCustom')
+      : t('sortSuit');
     $('sortBtn').textContent = sortLbl;
     $('clearSelBtn').disabled = selectedCard == null;
     $('hintBtn').disabled = !canAct;
@@ -1357,11 +1376,11 @@
     if ($('undoReqDialog')?.open) $('undoReqDialog').close();
     if (p2p) { p2p.close(); p2p = null; }
     mpSession = null;
-    mpDeck = null;
     mpVault = null;
     mpSeatPeers = [null, null];
     mpSeatTokens = [null, null];
     p2pPeerAiTakeover = [false, false];
+    awaitingRemoteSync = false;
     mpStatusText = '';
     $('p2pLeaveRow').hidden = true;
     if (opts && opts.resetRemoteSeats) resetRemoteSeatsToAi();
@@ -1380,6 +1399,7 @@
     const transportMode = opts.transport || $('p2pTransportSelect').value || 'webrtc';
 
     mySeat = role === 'spectator' ? -1 : (isHost ? 0 : 1);
+    awaitingRemoteSync = !isHost;
     seats = [{ type: 'human', level: 4 }, { type: 'human', level: prefs.aiLevel || 4 }];
 
     p2p = new NET.PeerTransport({
@@ -1401,7 +1421,7 @@
         if (!isHost) return;
         if (peerRole === 'spectator') {
           // Send public view only (zero private hands!)
-          p2p.sendTo(peerId, { type: 'spectator_sync', state: G.sanitizeStateForPlayer(game, -1), rules: game.rules });
+          p2p.sendTo(peerId, { type: 'spectator_sync', state: G.sanitizeStateForPlayer(game, -1), rules: game.rules, fresh: true });
           return;
         }
         const token = joinMsg && typeof joinMsg.reconnectToken === 'string' ? joinMsg.reconnectToken : null;
@@ -1460,6 +1480,8 @@
           stockCount: game.stock.length,
           state: G.sanitizeStateForPlayer(game, 1)
         });
+        // Broadcast fresh public state to any already-connected spectators
+        p2p.broadcast({ type: 'spectator_sync', state: G.sanitizeStateForPlayer(game, -1), rules: game.rules, fresh: true }, 'spectator');
         renderAll();
       },
       onPeerLeave: (peerId, reason) => {
@@ -1512,6 +1534,7 @@
           prefs.rules = G.normalizeRules(msg.rules);
           if (msg.state && typeof msg.state === 'object') {
             game = msg.state;
+            awaitingRemoteSync = false;
           }
           undoStack = [];
           redoStack = [];
@@ -1525,8 +1548,9 @@
         }
         if (msg.type === 'sync_state' && !isHost && role !== 'spectator') {
           if (!msg.state || typeof msg.state !== 'object') return;
-          if (game && typeof msg.state.seq === 'number' && typeof game.seq === 'number' && msg.state.seq < game.seq) return;
+          if (!awaitingRemoteSync && game && typeof msg.state.seq === 'number' && typeof game.seq === 'number' && msg.state.seq < game.seq) return;
           game = msg.state;
+          awaitingRemoteSync = false;
           selectedCard = null;
           hintedCard = null;
           hintedPile = null;
@@ -1597,9 +1621,11 @@
           return;
         }
         if (msg.type === 'spectator_sync' && role === 'spectator') {
+          if (msg.rules) prefs.rules = G.normalizeRules(msg.rules);
           if (msg.state && typeof msg.state === 'object') {
-            if (game && typeof msg.state.seq === 'number' && typeof game.seq === 'number' && msg.state.seq < game.seq) return;
+            if (!awaitingRemoteSync && !msg.fresh && game && typeof msg.state.seq === 'number' && typeof game.seq === 'number' && msg.state.seq < game.seq) return;
             game = msg.state;
+            awaitingRemoteSync = false;
           }
           mpStatusText = t('roomStatusSpectating', { code: roomCode });
           renderAll();
@@ -1756,12 +1782,40 @@
       commitAction(game.turn, { type: 'discard', card: selectedCard });
     };
     $('knockBtn').onclick = () => {
-      if (!isMyTurn() || selectedCard == null) return;
-      commitAction(game.turn, { type: 'knock', card: selectedCard });
+      if (!isMyTurn() || game.phase !== 'discard') return;
+      const viewer = activeHumanSeat();
+      const myHand = handOf(viewer);
+      const evs = G.evaluateDiscards(myHand, game.rules, game.justPickedDiscard);
+      const selHit = selectedCard != null ? evs.find(e => e.card === selectedCard && e.deadwoodPoints > 0 && e.deadwoodPoints <= game.knockLimit) : null;
+      if (selHit) {
+        commitAction(game.turn, { type: 'knock', card: selHit.card });
+        return;
+      }
+      const best = evs.find(e => e.deadwoodPoints > 0 && e.deadwoodPoints <= game.knockLimit);
+      if (best) {
+        selectedCard = best.card;
+        hintedCard = best.card;
+        renderSelfZone();
+        showToast(t('knockAutoSelected', { c: G.cardLabel(best.card), dw: best.deadwoodPoints }));
+      }
     };
     $('ginBtn').onclick = () => {
-      if (!isMyTurn() || selectedCard == null) return;
-      commitAction(game.turn, { type: 'gin', card: selectedCard });
+      if (!isMyTurn() || game.phase !== 'discard') return;
+      const viewer = activeHumanSeat();
+      const myHand = handOf(viewer);
+      const evs = G.evaluateDiscards(myHand, game.rules, game.justPickedDiscard);
+      const selHit = selectedCard != null ? evs.find(e => e.card === selectedCard && e.deadwoodPoints === 0) : null;
+      if (selHit) {
+        commitAction(game.turn, { type: 'gin', card: selHit.card });
+        return;
+      }
+      const best = evs.find(e => e.deadwoodPoints === 0);
+      if (best) {
+        selectedCard = best.card;
+        hintedCard = best.card;
+        renderSelfZone();
+        showToast(t('ginAutoSelected', { c: G.cardLabel(best.card) }));
+      }
     };
     $('bigGinBtn').onclick = () => {
       if (!isMyTurn()) return;
@@ -1799,7 +1853,24 @@
       evalEnabled = !evalEnabled;
       renderEvalPanel();
     };
-    $('newRoundBtn').onclick = () => startNewRound();
+    const disarmNewRound = () => {
+      if (newRoundArmTimer) { clearTimeout(newRoundArmTimer); newRoundArmTimer = null; }
+      const b = $('newRoundBtn');
+      if (b) { b.classList.remove('confirm-armed'); b.textContent = t('newRound'); }
+    };
+    $('newRoundBtn').onclick = () => {
+      const inProgress = Boolean(game && game.phase !== 'ended' && (Array.isArray(game.actions) ? game.actions.length > 0 : (game.actionCount || 0) > 0));
+      const b = $('newRoundBtn');
+      if (inProgress && !newRoundArmTimer) {
+        b.classList.add('confirm-armed');
+        b.textContent = t('confirmNewBtn');
+        showToast(t('confirmNewRound'));
+        newRoundArmTimer = setTimeout(disarmNewRound, 3500);
+        return;
+      }
+      disarmNewRound();
+      startNewRound();
+    };
     $('resultNextBtn').onclick = () => startNewRound();
     $('resultReplayBtn').onclick = () => { $('roundResult').hidden = true; };
     $('modeBtn').onclick = () => {
@@ -1813,7 +1884,21 @@
       $('modeDialog').showModal();
     };
 
+    const disarmResetScore = () => {
+      if (resetScoreArmTimer) { clearTimeout(resetScoreArmTimer); resetScoreArmTimer = null; }
+      const b = $('resetScoreBtn');
+      if (b) { b.classList.remove('confirm-armed'); b.textContent = t('resetScores'); }
+    };
     $('resetScoreBtn').onclick = () => {
+      const b = $('resetScoreBtn');
+      if (!resetScoreArmTimer) {
+        b.classList.add('confirm-armed');
+        b.textContent = t('confirmResetBtn');
+        showToast(t('confirmResetScore'));
+        resetScoreArmTimer = setTimeout(disarmResetScore, 3500);
+        return;
+      }
+      disarmResetScore();
       const key = currentScopeKey();
       scores[key] = { match: [0, 0], total: [0, 0], wins: [0, 0], rounds: 0 };
       saveScores();
@@ -1908,8 +1993,6 @@
         aceHighLow: $('rAceHighLow').checked
       });
       prefs.assistPolicy = $('assistPolicySelect').value;
-      prefs.felt = $('feltSelect').value;
-      prefs.fourColor = $('fourColorToggle').checked;
       savePrefs();
       applyAppearance();
       if (nextMode !== 'p2p') {
@@ -1917,6 +2000,12 @@
         playMode = nextMode;
         mySeat = 0;
         startNewRound();
+      } else if (!p2p) {
+        const code = NET.normalizeRoomCode($('joinRoomInput').value);
+        if (code.length === 4) startP2P({ isHost: false, role: 'player', roomCode: code });
+        else startP2P({ isHost: true, role: 'player' });
+      } else {
+        showToast(t('rulesNextRound'));
       }
       $('modeDialog').close();
     };
@@ -1933,11 +2022,12 @@
     };
     $('leaveToAiBtn').onclick = () => {
       if (p2p) {
+        let bundle = null;
         if (mpVault) {
           const remainingSlots = mpSession ? mpSession.plan.publicStock.slice(mpSession.plan.stockCursor) : [];
-          const bundle = MP.exportRemainingKeys(mpVault, remainingSlots);
-          p2p.broadcast({ type: 'mp_key_handover', seat: mySeat, bundle });
+          bundle = MP.exportRemainingKeys(mpVault, remainingSlots);
         }
+        p2p.broadcast({ type: 'mp_key_handover', seat: mySeat, bundle });
         p2p.leaveVoluntarily();
       }
       cleanup({ resetRemoteSeats: true });
@@ -1952,10 +2042,8 @@
       startNewRound();
     };
 
-    // Appearance mirrors in Help
-    $('feltSelect').onchange = ev => { prefs.felt = ev.target.value; savePrefs(); applyAppearance(); };
+    // Appearance controls in Help (?)
     $('helpFeltSelect').onchange = ev => { prefs.felt = ev.target.value; savePrefs(); applyAppearance(); };
-    $('fourColorToggle').onchange = ev => { prefs.fourColor = ev.target.checked; savePrefs(); applyAppearance(); renderAll(); };
     $('helpFourColor').onchange = ev => { prefs.fourColor = ev.target.checked; savePrefs(); applyAppearance(); renderAll(); };
 
     // Record I/O (#ioDialog)

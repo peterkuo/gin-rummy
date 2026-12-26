@@ -171,12 +171,14 @@ button, select, input, textarea { font: inherit; color: inherit; }
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1.9fr) minmax(328px, 1fr);
-  gap: 10px;
+  grid-template-rows: auto minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 8px;
   padding: 8px 10px 10px;
   overflow: hidden;
 }
 
-.pane-table { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.pane-table { grid-column: 1; grid-row: 1 / -1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .table-felt {
   position: relative;
   flex: 1;
@@ -200,7 +202,21 @@ button, select, input, textarea { font: inherit; color: inherit; }
   flex-wrap: wrap;
   font-size: 0.72rem;
 }
-.meta-badges-right { display: flex; gap: 5px; flex-wrap: wrap; }
+.meta-badges-left, .meta-badges-right { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.table-puzzle-btn {
+  padding: 2px 9px;
+  min-height: 26px;
+  border-radius: 999px;
+  background: rgba(229, 184, 85, 0.22);
+  border: 1px solid rgba(229, 184, 85, 0.65);
+  color: #fde8b2;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.table-puzzle-btn:hover { background: rgba(229, 184, 85, 0.34); }
+html[data-felt="linen"] .table-puzzle-btn { background: #f6e7c4; border-color: #c99834; color: #614104; }
 .rule-tag, .crypto-badge, .host-ai-badge {
   padding: 2px 8px;
   border-radius: 999px;
@@ -575,8 +591,10 @@ html[data-felt="linen"] .ms-tag.dw { background: #fae4d4; color: #7a340f; border
 .act-btn.large { min-height: 52px; padding: 0 24px; font-size: 1rem; }
 
 /* Right Column Sidebar */
-.pane-side { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.pane-side { grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
 .side-toolbar {
+  grid-column: 2;
+  grid-row: 1;
   display: grid;
   grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1fr);
   gap: 5px;
@@ -610,6 +628,11 @@ html[data-felt="linen"] .ms-tag.dw { background: #fae4d4; color: #7a340f; border
 .tool-btn:hover:not(:disabled) { background: var(--surface-2); }
 .tool-btn:disabled { opacity: 0.42; cursor: not-allowed; }
 .eval-btn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.confirm-armed {
+  background: #fde8c8 !important;
+  border-color: #c96a1c !important;
+  color: #7d3205 !important;
+}
 
 .side-card {
   background: var(--surface);
@@ -889,8 +912,9 @@ html[data-felt="linen"] .ms-tag.dw { background: #fae4d4; color: #7a340f; border
   .level-select { flex: 0 0 auto; min-width: 72px; }
   .lang-select { flex: 1 1 auto; min-width: 7.4rem; white-space: nowrap; }
 
-  .workspace { grid-template-columns: minmax(0, 1fr); padding: 4px 6px 6px; gap: 0; }
-  .pane-side { display: none; }
+  .workspace { display: flex; flex-direction: column; padding: 4px 6px 6px; gap: 5px; }
+  .pane-table { flex: 1; min-height: 0; }
+  .pane-side { display: none; flex: 1; min-height: 0; }
   .side-tabs { display: none; }
   .workspace[data-tab="table"] .pane-table { display: flex; }
   .workspace[data-tab="tracker"] .pane-table,
@@ -939,10 +963,10 @@ html[data-felt="linen"] .ms-tag.dw { background: #fae4d4; color: #7a340f; border
   .card-btn.selected { transform: translateY(-9px); }
 
   .hand-actions { gap: 4px; }
-  .act-btn { padding: 0 8px; font-size: 0.78rem; min-height: 40px; flex: 1 1 auto; }
+  .act-btn { padding: 0 8px; font-size: 0.78rem; min-height: 44px; flex: 1 1 auto; }
   .rules-grid, .seat-config-box, .puzzle-list { grid-template-columns: minmax(0, 1fr); }
-  .side-toolbar { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1fr); }
-  .tool-btn { font-size: 0.72rem; padding: 0 4px; }
+  .side-toolbar { grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1fr); gap: 4px; }
+  .tool-btn { min-height: 44px; font-size: 0.72rem; padding: 0 4px; }
   .app-toast { inset: auto auto 56px 50%; }
 }
 
@@ -958,7 +982,7 @@ html[data-felt="linen"] .ms-tag.dw { background: #fae4d4; color: #7a340f; border
       <div class="brand-row">
         <h1 id="appTitle" class="app-title" data-text="appTitle">Gin Rummy Classic</h1>
         <span id="modeBadge" class="mode-badge" data-text="modeSolo">Solo vs AI</span>
-        <span id="version" class="version-tag" dir="ltr">v001 by TaiOne</span>
+        <span id="version" class="version-tag" dir="ltr">v002 by TaiOne</span>
       </div>
       <div class="top-controls">
         <select id="levelSelect" class="ctrl-select level-select" aria-label="AI Difficulty"></select>
@@ -980,7 +1004,10 @@ html[data-felt="linen"] .ms-tag.dw { background: #fae4d4; color: #7a340f; border
         <div id="tableFelt" class="table-felt">
           <!-- Compact Table Meta Strip -->
           <div class="table-meta-bar">
-            <span id="ruleTag" class="rule-tag">Standard · ≤10</span>
+            <div class="meta-badges-left">
+              <span id="ruleTag" class="rule-tag">Standard · ≤10</span>
+              <button id="puzzleBtn" type="button" class="table-puzzle-btn" aria-haspopup="dialog" data-text="puzzles">Puzzles</button>
+            </div>
             <div class="meta-badges-right">
               <span id="cryptoBadge" class="crypto-badge" hidden></span>
               <span id="hostAiBadge" class="host-ai-badge" hidden></span>
@@ -1067,19 +1094,20 @@ html[data-felt="linen"] .ms-tag.dw { background: #fae4d4; color: #7a340f; border
         </div>
       </section>
 
-      <!-- Right Column: Controls, Match Scoreboard, Side Tabs (Tracker / Record / Eval) -->
-      <aside id="paneSide" class="pane-side" data-side-tab="tracker">
-        <!-- Primary Game Toolbar -->
-        <div class="side-toolbar">
-          <div class="undo-group">
-            <button id="undoBtn" type="button" class="tool-btn" data-text="undo">↶ Undo</button>
-            <span class="undo-sep" aria-hidden="true">│</span>
-            <button id="redoBtn" type="button" class="tool-btn" data-text="forward">↷ Forward</button>
-          </div>
-          <button id="evalToggleBtn" type="button" class="tool-btn eval-btn" aria-pressed="false" data-text="evalBtn">◎ Eval</button>
-          <button id="newRoundBtn" type="button" class="tool-btn" data-text="newRound">↺ New</button>
-          <button id="modeBtn" type="button" class="tool-btn" aria-haspopup="dialog" data-text="modeMenu">☰ Mode</button>
+      <!-- Primary Game Toolbar (Always visible across Desktop & all Mobile tabs) -->
+      <div class="side-toolbar">
+        <div class="undo-group">
+          <button id="undoBtn" type="button" class="tool-btn" data-text="undo">↶ Undo</button>
+          <span class="undo-sep" aria-hidden="true">│</span>
+          <button id="redoBtn" type="button" class="tool-btn" data-text="forward">↷ Forward</button>
         </div>
+        <button id="evalToggleBtn" type="button" class="tool-btn eval-btn" aria-pressed="false" data-text="evalBtn">◎ Eval</button>
+        <button id="newRoundBtn" type="button" class="tool-btn" data-text="newRound">↺ New</button>
+        <button id="modeBtn" type="button" class="tool-btn" aria-haspopup="dialog" data-text="modeMenu">☰ Mode</button>
+      </div>
+
+      <!-- Right Column: Match Scoreboard, Side Tabs (Tracker / Record / Eval) -->
+      <aside id="paneSide" class="pane-side" data-side-tab="tracker">
 
         <!-- Scoreboard -->
         <section class="side-card panel-score" aria-label="Scoreboard">
@@ -1125,7 +1153,6 @@ html[data-felt="linen"] .ms-tag.dw { background: #fae4d4; color: #7a340f; border
             <h2 data-text="moveRecord">Move Record</h2>
             <div class="head-actions">
               <button id="ioBtn" type="button" class="mini-btn" aria-haspopup="dialog" data-text="recordIO">Save / Load</button>
-              <button id="puzzleBtn" type="button" class="mini-btn" aria-haspopup="dialog" data-text="puzzles">Puzzles</button>
             </div>
           </div>
           <ol id="moveLog" class="move-log" aria-live="off"></ol>
@@ -1196,7 +1223,7 @@ html[data-felt="linen"] .ms-tag.dw { background: #fae4d4; color: #7a340f; border
           </select>
         </div>
         <div id="p2pLobbyBox" class="p2p-box" hidden>
-          <p class="hint-note" data-text="p2pCryptoNote">Zero-trust Mental Poker (SRA) Mode A hand deal + Mode B progressive stock flip. AI seats run transparently on the host device.</p>
+          <p class="hint-note" data-text="p2pCryptoNote">Host-coordinated Mental Poker (SRA) deal with automatic post-round verification. AI seats run transparently on the host device.</p>
           <div class="p2p-row">
             <button id="createRoomBtn" type="button" class="act-btn primary" data-text="createRoom">Create Room</button>
             <input id="joinRoomInput" class="text-input room-input" type="text" maxlength="4" placeholder="ABCD" aria-label="Room code">
@@ -1206,7 +1233,7 @@ html[data-felt="linen"] .ms-tag.dw { background: #fae4d4; color: #7a340f; border
           <div class="field-row">
             <label for="p2pTransportSelect" data-text="transportLabel">Transport</label>
             <select id="p2pTransportSelect" class="ctrl-select">
-              <option value="webrtc" data-text="transportWebrtc">WebRTC (PeerJS Cloud)</option>
+              <option value="webrtc" data-text="transportWebrtc">Online P2P (WebRTC)</option>
               <option value="local" data-text="transportLocal">Same-Browser Tabs</option>
             </select>
           </div>
@@ -1249,21 +1276,6 @@ html[data-felt="linen"] .ms-tag.dw { background: #fae4d4; color: #7a340f; border
           </label>
           <label class="switch-row"><input id="rBigGin" type="checkbox" checked><span data-text="ruleBigGin">Big Gin (11 cards, +31)</span></label>
           <label class="switch-row"><input id="rAceHighLow" type="checkbox"><span data-text="ruleAceHighLow">Ace High &amp; Low (Q-K-A)</span></label>
-        </div>
-      </div>
-
-      <div class="form-section">
-        <h3 data-text="appearance">Appearance</h3>
-        <div class="rules-grid">
-          <label class="field-check"><span data-text="feltTheme">Table felt</span>
-            <select id="feltSelect" class="ctrl-select">
-              <option value="pine" data-text="feltPine">Pine Green</option>
-              <option value="linen" data-text="feltLinen">Warm Linen</option>
-              <option value="navy" data-text="feltNavy">Deep Navy</option>
-              <option value="dark" data-text="feltDark">Low-Glare Dark</option>
-            </select>
-          </label>
-          <label class="switch-row"><input id="fourColorToggle" type="checkbox"><span data-text="fourColor">4-Color suits (colorblind-friendly)</span></label>
         </div>
       </div>
     </div>
@@ -1396,7 +1408,7 @@ SOFTWARE.</pre></details>
   <!-- Non-shifting Top-Layer Manual Popover Toast -->
   <div id="appToast" class="app-toast" popover="manual" role="status" aria-live="polite"></div>
 <script>
-const RELEASE = 'v001';
+const RELEASE = 'v002';
 </script>
 <script>
 'use strict';
@@ -1456,6 +1468,7 @@ const EN = {
   sortMelds: "Melds",
   sortRank: "By Rank",
   sortSuit: "By Suit",
+  sortCustom: "Custom",
   deselect: "Clear",
   undo: "↶ Undo",
   forward: "↷ Forward",
@@ -1554,12 +1567,12 @@ const EN = {
   assistOff: "Off",
   assistAll: "All players",
   assistSeat0: "Seat 1 only",
-  p2pCryptoNote: "Zero-trust Mental Poker (SRA) Mode A hand deal + Mode B progressive stock flip. AI seats run transparently on the host device.",
+  p2pCryptoNote: "Host-coordinated Mental Poker (SRA) deal with automatic post-round verification. AI seats run transparently on the host device.",
   createRoom: "Create Room",
   joinRoom: "Join",
   spectate: "Spectate",
   transportLabel: "Transport",
-  transportWebrtc: "WebRTC (PeerJS Cloud)",
+  transportWebrtc: "Online P2P (WebRTC)",
   transportLocal: "Same-Browser Tabs",
   leaveToAi: "Leave (Handover Keys to AI)",
   disconnect: "Close Room",
@@ -1569,7 +1582,8 @@ const EN = {
   roomStatusReconnect: "Peer disconnected. Reconnect window: {s}s…",
   roomStatusAiTakeover: "Peer left and handed over keys. AI took over.",
   roomStatusTimeout: "Peer unreachable — round settled safely.",
-  cryptoVerified: "SRA Verified ✓",
+  cryptoActive: "Post-Round Verification On",
+  cryptoVerified: "Fairness Verified ✓",
   hostAiNotice: "AI runs on host",
   ruleVariants: "Rule Variants",
   presetStandard: "Standard",
@@ -1653,13 +1667,20 @@ const EN = {
   helpScoring: "Scoring & Layoffs: The exact solver groups Sets (3–4 same rank) and Runs (3+ suited). On a Knock, the defender may lay off deadwood (including chained cross-meld layoffs). If defender’s deadwood ≤ knocker’s, defender scores an Undercut (+25 or +10). Stock stopping at 2 cards is a Wall Game (0 pts).",
   helpUndo: "Undo rule: Against AI, undo is always granted freely. Between human players (Pass & Play or P2P), undo sends a request for consent. Use “↶ Undo │ ↷ Forward”.",
   helpEval: "Evaluation & Tracker: Use the 52-card Tracker matrix to spot opponent pickups (amber highlight). Toggle “◎ Eval” for optimal melds, pickup vs draw EV, discard safety risk, and Knock vs Hold comparison.",
-  helpCrypto: "Fairness & P2P: Online rooms use zero-trust Mental Poker (SRA Mode A deal + Mode B progressive stock flip) so not even the host sees hidden cards. Post-round verification proves zero tampering.",
+  helpCrypto: "Fairness & P2P: Online rooms use host-coordinated Mental Poker (SRA) dealing with automatic post-round proof verification to confirm the deck was never altered.",
   helpLeisure: "Virtual score only: This app is strictly for casual, free entertainment with zero real-money wagering, deposits, or prizes.",
   moreApps: "Explore other apps by TaiOne ↗",
   fatalTitle: "Unexpected error",
   resetAndReload: "Reset & Refresh",
   reloadOnly: "Refresh",
-  scoreResetDone: "Scoreboard cleared."
+  scoreResetDone: "Scoreboard cleared.",
+  confirmResetScore: "Tap Reset again to clear scores.",
+  confirmResetBtn: "Confirm?",
+  confirmNewRound: "Round in progress — tap New again to restart.",
+  confirmNewBtn: "Restart?",
+  knockAutoSelected: "Selected {c} for Knock (DW {dw}) — tap Knock again to confirm.",
+  ginAutoSelected: "Selected {c} for Gin! — tap Gin! again to confirm.",
+  rulesNextRound: "Rules updated for the next round."
 };
 
 // Complete localized overrides for all 18 required languages.
@@ -1690,7 +1711,7 @@ const OVERRIDES = {
     stockTapDraw: "點此抽牌", discardTapTake: "點此撿牌", wallLimitHint: "剩 2 張流局",
     recentLabel: "近期棄牌：", takeDiscard: "撿明牌", passUpcard: "跳過", drawStock: "抽牌庫",
     discardBtn: "棄牌", knockBtn: "敲門 Knock", ginBtn: "拉米 Gin!", bigGinBtn: "大拉米 Big Gin!",
-    hint: "提示", sortMelds: "自動分組", sortRank: "依點數", sortSuit: "依花色", deselect: "取消選取",
+    hint: "提示", sortMelds: "自動分組", sortRank: "依點數", sortSuit: "依花色", sortCustom: "自訂順序", deselect: "取消選取",
     undo: "↶ 悔棋", forward: "↷ 前進", evalBtn: "◎ 評估", newRound: "↺ 新一局", modeMenu: "☰ 模式",
     scoreboard: "累計計分板", resetScores: "歸零",
     scoreSolo: "單人戰績（本機保存）", scoreMulti: "多人戰績（本機保存）",
@@ -1733,16 +1754,16 @@ const OVERRIDES = {
     undoRequestTitle: "悔棋請求", undoRequestDesc: "{name} 請求悔棋退回上一步，是否同意？",
     undoDenied: "對方已拒絕悔棋。", undoAccepted: "已同意悔棋。", accept: "接受", decline: "拒絕",
     playMode: "對戰模式", assistPolicy: "電腦輔助評估", assistOff: "關閉", assistAll: "全員開放", assistSeat0: "僅座位 1",
-    p2pCryptoNote: "採用零信任 Mental Poker（SRA Mode A 發 10×2 手牌 ＋ Mode B 逐張翻牌庫）；AI 座位由房主裝置透明代算。",
+    p2pCryptoNote: "房主協作發牌＋局後自動 SRA 公開驗牌；AI 座位由房主裝置透明代算。",
     createRoom: "建立房間", joinRoom: "加入", spectate: "觀戰",
-    transportLabel: "連線方式", transportWebrtc: "WebRTC（PeerJS 雲端）", transportLocal: "同瀏覽器多分頁測試",
+    transportLabel: "連線方式", transportWebrtc: "公網 P2P 連線", transportLocal: "同機瀏覽器分頁",
     leaveToAi: "離開（交出金鑰由 AI 接手）", disconnect: "關閉房間",
     roomStatusWaiting: "房號 {code} 已開好，請分享連結或 QR Code。",
     roomStatusConnected: "已連線至房號 {code}", roomStatusSpectating: "唯讀觀戰房號 {code}",
     roomStatusReconnect: "對手斷線，保留重連視窗 {s} 秒…",
     roomStatusAiTakeover: "對手已主動離開並交出牌庫解密金鑰，改由 AI 接手。",
     roomStatusTimeout: "對手徹底失聯逾時，已安全結算本局並保留累計戰績。",
-    cryptoVerified: "SRA 驗牌通過 ✓", hostAiNotice: "AI 由房主端代算",
+    cryptoActive: "局後驗牌已啟用", cryptoVerified: "局後驗牌通過 ✓", hostAiNotice: "AI 由房主端代算",
     ruleVariants: "變體規則", presetStandard: "標準金拉米", presetOklahoma: "奧克拉荷馬",
     presetStraight: "直拉米", presetCasual50: "休閒 50 分",
     ruleVariant: "流派規則", varStandard: "標準（Knock ≤10）",
@@ -1785,11 +1806,18 @@ const OVERRIDES = {
     helpScoring: "計分與連鎖貼牌：系統自動精算最小死木（A=1、2–10=面額、J/Q/K=10）。敲門時對手可將死木**連鎖貼牌**到你的組合（含跨組連鎖如先貼 6 再貼 7）；貼後死木 ≤ 敲門者即反殺（Undercut +25／+10）。剩 2 張未敲門即流局（0 分）。",
     helpUndo: "悔棋規則：打電腦隨時無條件同意悔棋；真人之間（同機／線上 P2P）採請求→同意／拒絕制。統一使用「**↶ 悔棋 │ ↷ 前進**」。",
     helpEval: "記牌與評估：「**記牌**」矩陣醒目標示對手撿走過的公開牌；開啟「**◎ 評估**」顯示最優 Meld 分組、抽牌／撿牌期望比較、餵牌安全度及 Knock vs 等牌分析。",
-    helpCrypto: "加密與公平：線上對戰採零信任 **Mental Poker（SRA）**，同時保護私人手牌與逐張翻開的牌庫，連房主也無法透視他牌；局後公開金鑰自動驗牌。",
+    helpCrypto: "加密與公平：線上對戰採用房主協作 **Mental Poker（SRA）** 發牌，並於局後自動公開金鑰驗證牌庫未被竄改。",
     helpLeisure: "純休閒聲明：本應用程式僅供免費休閒娛樂，採虛擬計分制，嚴禁任何真實金錢交易、儲值或兌換。",
     moreApps: "查看 TaiOne 的其他應用程式 ↗",
     fatalTitle: "發生未預期的錯誤", resetAndReload: "重設並重新整理", reloadOnly: "重新整理",
-    scoreResetDone: "計分板已歸零。"
+    scoreResetDone: "計分板已歸零。",
+    confirmResetScore: "再點一次「歸零」確認清除累計戰績。",
+    confirmResetBtn: "確定歸零？",
+    confirmNewRound: "對局進行中，再點一次「新一局」確認重開。",
+    confirmNewBtn: "確定重開？",
+    knockAutoSelected: "已為你選取 {c}（死木 {dw}），再點一次敲門確認。",
+    ginAutoSelected: "已為你選取 {c}，再點一次「拉米 Gin!」確認。",
+    rulesNextRound: "已更新規則，將於下一局生效。"
   },
   "zh-CN": {
     name: "简体中文",
@@ -1816,7 +1844,7 @@ const OVERRIDES = {
     stockTapDraw: "点此抽牌", discardTapTake: "点此捡牌", wallLimitHint: "剩 2 张流局",
     recentLabel: "近期弃牌：", takeDiscard: "捡明牌", passUpcard: "跳过", drawStock: "抽牌库",
     discardBtn: "弃牌", knockBtn: "敲门 Knock", ginBtn: "拉米 Gin!", bigGinBtn: "大拉米 Big Gin!",
-    hint: "提示", sortMelds: "自动分组", sortRank: "按点数", sortSuit: "按花色", deselect: "取消选中",
+    hint: "提示", sortMelds: "自动分组", sortRank: "按点数", sortSuit: "按花色", sortCustom: "自定义顺序", deselect: "取消选中",
     undo: "↶ 悔棋", forward: "↷ 前进", evalBtn: "◎ 评估", newRound: "↺ 新一局", modeMenu: "☰ 模式",
     scoreboard: "累计计分板", resetScores: "归零",
     scoreSolo: "单人战绩（本地保存）", scoreMulti: "多人战绩（本地保存）",
@@ -1859,16 +1887,16 @@ const OVERRIDES = {
     undoRequestTitle: "悔棋请求", undoRequestDesc: "{name} 请求悔棋退回上一步，是否同意？",
     undoDenied: "对方已拒绝悔棋。", undoAccepted: "已同意悔棋。", accept: "接受", decline: "拒绝",
     playMode: "对战模式", assistPolicy: "电脑辅助评估", assistOff: "关闭", assistAll: "全员开放", assistSeat0: "仅座位 1",
-    p2pCryptoNote: "采用零信任 Mental Poker（SRA Mode A 发 10×2 手牌 ＋ Mode B 逐张翻牌库）；AI 座位由房主设备透明代算。",
+    p2pCryptoNote: "房主协作发牌＋局后自动 SRA 公开验牌；AI 座位由房主设备透明代算。",
     createRoom: "创建房间", joinRoom: "加入", spectate: "观战",
-    transportLabel: "连接方式", transportWebrtc: "WebRTC（PeerJS 云端）", transportLocal: "同浏览器多标签测试",
+    transportLabel: "连接方式", transportWebrtc: "公网 P2P 连接", transportLocal: "同机浏览器标签页",
     leaveToAi: "离开（交出密钥由 AI 接手）", disconnect: "关闭房间",
     roomStatusWaiting: "房号 {code} 已开好，请分享链接或二维码。",
     roomStatusConnected: "已连接至房号 {code}", roomStatusSpectating: "只读观战房号 {code}",
     roomStatusReconnect: "对手掉线，保留重连窗口 {s} 秒…",
     roomStatusAiTakeover: "对手已主动离开并交出牌库解密密钥，改由 AI 接手。",
     roomStatusTimeout: "对手彻底失联超时，已安全结算本局并保留累计战绩。",
-    cryptoVerified: "SRA 验牌通过 ✓", hostAiNotice: "AI 由房主端代算",
+    cryptoActive: "局后验牌已启用", cryptoVerified: "局后验牌通过 ✓", hostAiNotice: "AI 由房主端代算",
     ruleVariants: "变体规则", presetStandard: "标准金拉米", presetOklahoma: "俄克拉荷马",
     presetStraight: "直拉米", presetCasual50: "休闲 50 分",
     ruleVariant: "流派规则", varStandard: "标准（Knock ≤10）",
@@ -1888,11 +1916,18 @@ const OVERRIDES = {
     helpScoring: "计分与连锁贴牌：自动精算最小死木。敲门时对手可**连锁贴牌**（含跨组连锁）；贴后死木 ≤ 敲门者即反杀（Undercut）。剩 2 张未敲门即流局。",
     helpUndo: "悔棋规则：打电脑随时无条件同意；真人之间采请求→同意／拒绝制。统一使用“**↶ 悔棋 │ ↷ 前进**”。",
     helpEval: "记牌与评估：“**记牌**”矩阵醒目标示对手捡走过的公开牌；“**◎ 评估**”显示最优组合、抽牌对比、安全度及 Knock vs 等牌分析。",
-    helpCrypto: "加密与公平：在线对战采用零信任 **Mental Poker（SRA）**，保护手牌与逐张翻牌库，局后自动验牌。",
+    helpCrypto: "加密与公平：在线对战采用房主协作 **Mental Poker（SRA）** 发牌，并于局后自动公开密钥验证牌库未被篡改。",
     helpLeisure: "纯休闲声明：本应用仅供免费休闲娱乐，采用虚拟计分，严禁任何真实金钱交易。",
     moreApps: "查看 TaiOne 的其他应用 ↗",
     fatalTitle: "发生未预期的错误", resetAndReload: "重置并刷新", reloadOnly: "刷新",
-    scoreResetDone: "计分板已归零。"
+    scoreResetDone: "计分板已归零。",
+    confirmResetScore: "再点一次“归零”确认清除累计战绩。",
+    confirmResetBtn: "确定归零？",
+    confirmNewRound: "对局进行中，再点一次“新一局”确认重开。",
+    confirmNewBtn: "确定重开？",
+    knockAutoSelected: "已为你选取 {c}（死木 {dw}），再点一次敲门确认。",
+    ginAutoSelected: "已为你选取 {c}，再点一次“拉米 Gin!”确认。",
+    rulesNextRound: "已更新规则，将于下一局生效。"
   },
   "ja": {
     name: "日本語", appTitle: "ジン・ラミー", help: "ヘルプ", close: "閉じる", language: "言語", auto: "自動検出",
@@ -5134,7 +5169,6 @@ if (typeof module !== 'undefined' && module.exports) {
   let p2p = null;
   let mySeat = 0; // -1 when spectating
   let mpSession = null; // host/local in-flight SRA session
-  let mpDeck = null; // relocked encrypted deck
   let mpVault = null; // local SRA key vault
   let mpSeatPeers = [null, null]; // peerId for seats 0/1 (host perspective)
   let mpSeatTokens = [null, null]; // reconnectToken per seat
@@ -5143,6 +5177,9 @@ if (typeof module !== 'undefined' && module.exports) {
   let reconnectTimer = null;
   let reconnectLeft = 0;
   let p2pPeerAiTakeover = [false, false];
+  let awaitingRemoteSync = false;
+  let resetScoreArmTimer = null;
+  let newRoundArmTimer = null;
   let roundId = 0;
   let reqCounter = 0;
   let roundScoreRecorded = false;
@@ -5190,11 +5227,6 @@ if (typeof module !== 'undefined' && module.exports) {
     toastTimer = setTimeout(() => {
       try { el.hidePopover(); } catch { el.hidden = true; }
     }, 1900);
-  }
-
-  function applyHelpSectionsHtml(htmlStr) {
-    // Not used directly; paragraphs use plain text with **bold** markdown safely parsed to DOM
-    return htmlStr;
   }
 
   function renderRichParagraph(el, text) {
@@ -5324,10 +5356,10 @@ if (typeof module !== 'undefined' && module.exports) {
 
   function applyAppearance() {
     document.documentElement.dataset.felt = prefs.felt || 'pine';
-    $('feltSelect').value = prefs.felt || 'pine';
-    $('helpFeltSelect').value = prefs.felt || 'pine';
-    $('fourColorToggle').checked = Boolean(prefs.fourColor);
-    $('helpFourColor').checked = Boolean(prefs.fourColor);
+    const hf = $('helpFeltSelect');
+    if (hf) hf.value = prefs.felt || 'pine';
+    const hc = $('helpFourColor');
+    if (hc) hc.checked = Boolean(prefs.fourColor);
   }
 
   // ---------- Card Color Formatting Helpers ----------
@@ -5660,7 +5692,7 @@ if (typeof module !== 'undefined' && module.exports) {
       cb.textContent = t('cryptoVerified');
     } else if (playMode === 'p2p') {
       cb.hidden = false;
-      cb.textContent = 'SRA Mode A+B';
+      cb.textContent = t('cryptoActive');
     } else {
       cb.hidden = true;
     }
@@ -5831,6 +5863,12 @@ if (typeof module !== 'undefined' && module.exports) {
       hinted: hintedCard === cardId
     });
     btn.onclick = () => onHandCardClick(cardId, forbidden);
+    btn.ondblclick = () => {
+      if (forbidden) { showToast(t('cantDiscardPicked')); return; }
+      if (isMyTurn() && game && game.phase === 'discard') {
+        commitAction(game.turn, { type: 'discard', card: cardId });
+      }
+    };
     btn.addEventListener('dragstart', () => { draggedCard = cardId; });
     btn.addEventListener('dragover', ev => ev.preventDefault());
     btn.addEventListener('drop', ev => {
@@ -5855,6 +5893,7 @@ if (typeof module !== 'undefined' && module.exports) {
     base.splice(ti, 0, fromCard);
     customOrder = base;
     prefs.sortMode = 'custom';
+    savePrefs();
     renderSelfZone();
   }
 
@@ -5974,26 +6013,41 @@ if (typeof module !== 'undefined' && module.exports) {
     drawBtn.hidden = !((isDraw || (isOpening && game.firstDrawPasses >= 2)) && stockLen() > 2);
 
     discBtn.hidden = !isDiscard;
-    let canKnockSel = false;
-    let canGinSel = false;
+    let bestGin = null;
+    let bestKnock = null;
     let selDW = null;
-    if (isDiscard && selectedCard != null && selectedCard !== game.justPickedDiscard) {
-      const rem = myHand.filter(c => c !== selectedCard);
-      if (rem.length === 10) {
-        const sol = G.solveBestMelds(rem, game.rules);
-        selDW = sol.deadwoodPoints;
-        canGinSel = selDW === 0;
-        canKnockSel = selDW > 0 && game.rules.variant !== 'straight' && selDW <= game.knockLimit;
+    let selCanGin = false;
+    let selCanKnock = false;
+    if (isDiscard) {
+      const evs = G.evaluateDiscards(myHand, game.rules, game.justPickedDiscard);
+      bestGin = evs.find(e => e.deadwoodPoints === 0) || null;
+      if (game.rules.variant !== 'straight') {
+        bestKnock = evs.find(e => e.deadwoodPoints > 0 && e.deadwoodPoints <= game.knockLimit) || null;
+      }
+      if (selectedCard != null && selectedCard !== game.justPickedDiscard) {
+        const hit = evs.find(e => e.card === selectedCard);
+        if (hit) {
+          selDW = hit.deadwoodPoints;
+          selCanGin = selDW === 0;
+          selCanKnock = selDW > 0 && game.rules.variant !== 'straight' && selDW <= game.knockLimit;
+        }
       }
     }
     const bigReady = isDiscard && game.rules.bigGin && G.canBigGin(myHand, game.rules);
     discBtn.disabled = !isDiscard || selectedCard == null || selectedCard === game.justPickedDiscard;
-    knockBtn.hidden = !canKnockSel;
-    if (canKnockSel) knockBtn.textContent = `${t('knockBtn')} (${selDW})`;
-    ginBtn.hidden = !canGinSel;
+    const showKnock = Boolean(selCanKnock || bestKnock);
+    knockBtn.hidden = !showKnock;
+    if (showKnock) {
+      const displayDW = selCanKnock ? selDW : bestKnock.deadwoodPoints;
+      knockBtn.textContent = `${t('knockBtn')} (${displayDW})`;
+    }
+    ginBtn.hidden = !(selCanGin || bestGin);
     bigGinBtn.hidden = !bigReady;
 
-    const sortLbl = prefs.sortMode === 'melds' ? t('sortMelds') : prefs.sortMode === 'rank' ? t('sortRank') : t('sortSuit');
+    const sortLbl = prefs.sortMode === 'melds' ? t('sortMelds')
+      : prefs.sortMode === 'rank' ? t('sortRank')
+      : prefs.sortMode === 'custom' ? t('sortCustom')
+      : t('sortSuit');
     $('sortBtn').textContent = sortLbl;
     $('clearSelBtn').disabled = selectedCard == null;
     $('hintBtn').disabled = !canAct;
@@ -6393,11 +6447,11 @@ if (typeof module !== 'undefined' && module.exports) {
     if ($('undoReqDialog')?.open) $('undoReqDialog').close();
     if (p2p) { p2p.close(); p2p = null; }
     mpSession = null;
-    mpDeck = null;
     mpVault = null;
     mpSeatPeers = [null, null];
     mpSeatTokens = [null, null];
     p2pPeerAiTakeover = [false, false];
+    awaitingRemoteSync = false;
     mpStatusText = '';
     $('p2pLeaveRow').hidden = true;
     if (opts && opts.resetRemoteSeats) resetRemoteSeatsToAi();
@@ -6416,6 +6470,7 @@ if (typeof module !== 'undefined' && module.exports) {
     const transportMode = opts.transport || $('p2pTransportSelect').value || 'webrtc';
 
     mySeat = role === 'spectator' ? -1 : (isHost ? 0 : 1);
+    awaitingRemoteSync = !isHost;
     seats = [{ type: 'human', level: 4 }, { type: 'human', level: prefs.aiLevel || 4 }];
 
     p2p = new NET.PeerTransport({
@@ -6437,7 +6492,7 @@ if (typeof module !== 'undefined' && module.exports) {
         if (!isHost) return;
         if (peerRole === 'spectator') {
           // Send public view only (zero private hands!)
-          p2p.sendTo(peerId, { type: 'spectator_sync', state: G.sanitizeStateForPlayer(game, -1), rules: game.rules });
+          p2p.sendTo(peerId, { type: 'spectator_sync', state: G.sanitizeStateForPlayer(game, -1), rules: game.rules, fresh: true });
           return;
         }
         const token = joinMsg && typeof joinMsg.reconnectToken === 'string' ? joinMsg.reconnectToken : null;
@@ -6496,6 +6551,8 @@ if (typeof module !== 'undefined' && module.exports) {
           stockCount: game.stock.length,
           state: G.sanitizeStateForPlayer(game, 1)
         });
+        // Broadcast fresh public state to any already-connected spectators
+        p2p.broadcast({ type: 'spectator_sync', state: G.sanitizeStateForPlayer(game, -1), rules: game.rules, fresh: true }, 'spectator');
         renderAll();
       },
       onPeerLeave: (peerId, reason) => {
@@ -6548,6 +6605,7 @@ if (typeof module !== 'undefined' && module.exports) {
           prefs.rules = G.normalizeRules(msg.rules);
           if (msg.state && typeof msg.state === 'object') {
             game = msg.state;
+            awaitingRemoteSync = false;
           }
           undoStack = [];
           redoStack = [];
@@ -6561,8 +6619,9 @@ if (typeof module !== 'undefined' && module.exports) {
         }
         if (msg.type === 'sync_state' && !isHost && role !== 'spectator') {
           if (!msg.state || typeof msg.state !== 'object') return;
-          if (game && typeof msg.state.seq === 'number' && typeof game.seq === 'number' && msg.state.seq < game.seq) return;
+          if (!awaitingRemoteSync && game && typeof msg.state.seq === 'number' && typeof game.seq === 'number' && msg.state.seq < game.seq) return;
           game = msg.state;
+          awaitingRemoteSync = false;
           selectedCard = null;
           hintedCard = null;
           hintedPile = null;
@@ -6633,9 +6692,11 @@ if (typeof module !== 'undefined' && module.exports) {
           return;
         }
         if (msg.type === 'spectator_sync' && role === 'spectator') {
+          if (msg.rules) prefs.rules = G.normalizeRules(msg.rules);
           if (msg.state && typeof msg.state === 'object') {
-            if (game && typeof msg.state.seq === 'number' && typeof game.seq === 'number' && msg.state.seq < game.seq) return;
+            if (!awaitingRemoteSync && !msg.fresh && game && typeof msg.state.seq === 'number' && typeof game.seq === 'number' && msg.state.seq < game.seq) return;
             game = msg.state;
+            awaitingRemoteSync = false;
           }
           mpStatusText = t('roomStatusSpectating', { code: roomCode });
           renderAll();
@@ -6792,12 +6853,40 @@ if (typeof module !== 'undefined' && module.exports) {
       commitAction(game.turn, { type: 'discard', card: selectedCard });
     };
     $('knockBtn').onclick = () => {
-      if (!isMyTurn() || selectedCard == null) return;
-      commitAction(game.turn, { type: 'knock', card: selectedCard });
+      if (!isMyTurn() || game.phase !== 'discard') return;
+      const viewer = activeHumanSeat();
+      const myHand = handOf(viewer);
+      const evs = G.evaluateDiscards(myHand, game.rules, game.justPickedDiscard);
+      const selHit = selectedCard != null ? evs.find(e => e.card === selectedCard && e.deadwoodPoints > 0 && e.deadwoodPoints <= game.knockLimit) : null;
+      if (selHit) {
+        commitAction(game.turn, { type: 'knock', card: selHit.card });
+        return;
+      }
+      const best = evs.find(e => e.deadwoodPoints > 0 && e.deadwoodPoints <= game.knockLimit);
+      if (best) {
+        selectedCard = best.card;
+        hintedCard = best.card;
+        renderSelfZone();
+        showToast(t('knockAutoSelected', { c: G.cardLabel(best.card), dw: best.deadwoodPoints }));
+      }
     };
     $('ginBtn').onclick = () => {
-      if (!isMyTurn() || selectedCard == null) return;
-      commitAction(game.turn, { type: 'gin', card: selectedCard });
+      if (!isMyTurn() || game.phase !== 'discard') return;
+      const viewer = activeHumanSeat();
+      const myHand = handOf(viewer);
+      const evs = G.evaluateDiscards(myHand, game.rules, game.justPickedDiscard);
+      const selHit = selectedCard != null ? evs.find(e => e.card === selectedCard && e.deadwoodPoints === 0) : null;
+      if (selHit) {
+        commitAction(game.turn, { type: 'gin', card: selHit.card });
+        return;
+      }
+      const best = evs.find(e => e.deadwoodPoints === 0);
+      if (best) {
+        selectedCard = best.card;
+        hintedCard = best.card;
+        renderSelfZone();
+        showToast(t('ginAutoSelected', { c: G.cardLabel(best.card) }));
+      }
     };
     $('bigGinBtn').onclick = () => {
       if (!isMyTurn()) return;
@@ -6835,7 +6924,24 @@ if (typeof module !== 'undefined' && module.exports) {
       evalEnabled = !evalEnabled;
       renderEvalPanel();
     };
-    $('newRoundBtn').onclick = () => startNewRound();
+    const disarmNewRound = () => {
+      if (newRoundArmTimer) { clearTimeout(newRoundArmTimer); newRoundArmTimer = null; }
+      const b = $('newRoundBtn');
+      if (b) { b.classList.remove('confirm-armed'); b.textContent = t('newRound'); }
+    };
+    $('newRoundBtn').onclick = () => {
+      const inProgress = Boolean(game && game.phase !== 'ended' && (Array.isArray(game.actions) ? game.actions.length > 0 : (game.actionCount || 0) > 0));
+      const b = $('newRoundBtn');
+      if (inProgress && !newRoundArmTimer) {
+        b.classList.add('confirm-armed');
+        b.textContent = t('confirmNewBtn');
+        showToast(t('confirmNewRound'));
+        newRoundArmTimer = setTimeout(disarmNewRound, 3500);
+        return;
+      }
+      disarmNewRound();
+      startNewRound();
+    };
     $('resultNextBtn').onclick = () => startNewRound();
     $('resultReplayBtn').onclick = () => { $('roundResult').hidden = true; };
     $('modeBtn').onclick = () => {
@@ -6849,7 +6955,21 @@ if (typeof module !== 'undefined' && module.exports) {
       $('modeDialog').showModal();
     };
 
+    const disarmResetScore = () => {
+      if (resetScoreArmTimer) { clearTimeout(resetScoreArmTimer); resetScoreArmTimer = null; }
+      const b = $('resetScoreBtn');
+      if (b) { b.classList.remove('confirm-armed'); b.textContent = t('resetScores'); }
+    };
     $('resetScoreBtn').onclick = () => {
+      const b = $('resetScoreBtn');
+      if (!resetScoreArmTimer) {
+        b.classList.add('confirm-armed');
+        b.textContent = t('confirmResetBtn');
+        showToast(t('confirmResetScore'));
+        resetScoreArmTimer = setTimeout(disarmResetScore, 3500);
+        return;
+      }
+      disarmResetScore();
       const key = currentScopeKey();
       scores[key] = { match: [0, 0], total: [0, 0], wins: [0, 0], rounds: 0 };
       saveScores();
@@ -6944,8 +7064,6 @@ if (typeof module !== 'undefined' && module.exports) {
         aceHighLow: $('rAceHighLow').checked
       });
       prefs.assistPolicy = $('assistPolicySelect').value;
-      prefs.felt = $('feltSelect').value;
-      prefs.fourColor = $('fourColorToggle').checked;
       savePrefs();
       applyAppearance();
       if (nextMode !== 'p2p') {
@@ -6953,6 +7071,12 @@ if (typeof module !== 'undefined' && module.exports) {
         playMode = nextMode;
         mySeat = 0;
         startNewRound();
+      } else if (!p2p) {
+        const code = NET.normalizeRoomCode($('joinRoomInput').value);
+        if (code.length === 4) startP2P({ isHost: false, role: 'player', roomCode: code });
+        else startP2P({ isHost: true, role: 'player' });
+      } else {
+        showToast(t('rulesNextRound'));
       }
       $('modeDialog').close();
     };
@@ -6969,11 +7093,12 @@ if (typeof module !== 'undefined' && module.exports) {
     };
     $('leaveToAiBtn').onclick = () => {
       if (p2p) {
+        let bundle = null;
         if (mpVault) {
           const remainingSlots = mpSession ? mpSession.plan.publicStock.slice(mpSession.plan.stockCursor) : [];
-          const bundle = MP.exportRemainingKeys(mpVault, remainingSlots);
-          p2p.broadcast({ type: 'mp_key_handover', seat: mySeat, bundle });
+          bundle = MP.exportRemainingKeys(mpVault, remainingSlots);
         }
+        p2p.broadcast({ type: 'mp_key_handover', seat: mySeat, bundle });
         p2p.leaveVoluntarily();
       }
       cleanup({ resetRemoteSeats: true });
@@ -6988,10 +7113,8 @@ if (typeof module !== 'undefined' && module.exports) {
       startNewRound();
     };
 
-    // Appearance mirrors in Help
-    $('feltSelect').onchange = ev => { prefs.felt = ev.target.value; savePrefs(); applyAppearance(); };
+    // Appearance controls in Help (?)
     $('helpFeltSelect').onchange = ev => { prefs.felt = ev.target.value; savePrefs(); applyAppearance(); };
-    $('fourColorToggle').onchange = ev => { prefs.fourColor = ev.target.checked; savePrefs(); applyAppearance(); renderAll(); };
     $('helpFourColor').onchange = ev => { prefs.fourColor = ev.target.checked; savePrefs(); applyAppearance(); renderAll(); };
 
     // Record I/O (#ioDialog)

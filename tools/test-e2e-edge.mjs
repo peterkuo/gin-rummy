@@ -216,6 +216,30 @@ try {
   const mOverflow0 = await mob.client.eval(`document.documentElement.scrollWidth - window.innerWidth`);
   assert.ok(mOverflow0 <= 0, `Mobile table overflow: ${mOverflow0}px`);
 
+  // Verify mobile table tab always exposes core toolbar (Undo / Eval / New / Mode) with >= 44px touch target
+  const mobBar = await mob.client.eval(`(() => {
+    const ids = ['undoBtn', 'evalToggleBtn', 'newRoundBtn', 'modeBtn'];
+    return ids.map(id => {
+      const el = document.getElementById(id);
+      const r = el.getBoundingClientRect();
+      return { id, vis: r.width > 20 && r.height >= 44, h: Math.round(r.height) };
+    });
+  })()`);
+  for (const b of mobBar) {
+    assert.equal(b.vis, true, `Mobile table toolbar button ${b.id} must be visible and >=44px tall (got ${b.h}px)`);
+  }
+
+  // Verify Knock button is visible without pre-selecting a card, and auto-selects best knock discard on first tap
+  await mob.client.eval(`window.GinRummyApp.loadPuzzle('pz3-early-knock')`);
+  await wait(200);
+  const knockVis = await mob.client.eval(`!document.getElementById('knockBtn').hidden`);
+  assert.equal(knockVis, true, 'Knock button must be visible on knockable 11-card hand without pre-selection');
+  await mob.client.eval(`document.getElementById('knockBtn').click()`);
+  await wait(120);
+  assert.ok((await mob.client.eval(`window.GinRummyApp.getState().selected`)) !== null, 'First Knock click should auto-select optimal discard');
+  await mob.client.eval(`window.GinRummyApp.loadPuzzle('pz1-safe-discard')`);
+  await wait(200);
+
   // Select 1 card, switch Tracker -> Record -> Eval -> Table, assert preserved & 0px overflow
   await mob.client.eval(`document.querySelector('#playerHand .card-btn').click()`);
   await wait(120);
@@ -231,22 +255,33 @@ try {
   const selAfter = await mob.client.eval(`window.GinRummyApp.getState().selected`);
   assert.equal(selAfter, selBefore, 'Switching mobile 4 tabs must preserve selected card!');
 
-  // ---- 3. Dual-window same-browser P2P (SRA Mode A 10x2 + Mode B upcard!) ----
+  // ---- 3. Dual-window same-browser P2P (SRA Mode A 10x2 + Mode B upcard + Read-only Spectator Sync!) ----
   const host = await openTab(url + '?lang=en');
   const guest = await openTab(url + '?lang=en');
+  const spec = await openTab(url + '?lang=en');
   watchErrors(host.client, 'p2p-host');
   watchErrors(guest.client, 'p2p-guest');
+  watchErrors(spec.client, 'p2p-spec');
   await wait(500);
   await host.client.eval(`window.GinRummyApp.startLocalP2P({ isHost: true, roomCode: 'GN99', role: 'player' })`);
-  await wait(500);
+  await wait(450);
+  await spec.client.eval(`window.GinRummyApp.startLocalP2P({ isHost: false, roomCode: 'GN99', role: 'spectator' })`);
+  await wait(450);
   await guest.client.eval(`window.GinRummyApp.startLocalP2P({ isHost: false, roomCode: 'GN99', role: 'player' })`);
   await wait(700);
   const p2pHost = await host.client.eval(`window.GinRummyApp.getState()`);
   const p2pGuest = await guest.client.eval(`window.GinRummyApp.getState()`);
+  const p2pSpec = await spec.client.eval(`window.GinRummyApp.getState()`);
+  const hostDiscard = await host.client.eval(`document.getElementById('recentDiscards')?.textContent`);
+  const specDiscard = await spec.client.eval(`document.getElementById('recentDiscards')?.textContent`);
   assert.equal(p2pHost.room, 'GN99');
   assert.equal(p2pGuest.room, 'GN99');
+  assert.equal(p2pSpec.room, 'GN99');
   assert.equal(p2pGuest.handCount, 10, 'P2P guest must receive 10 private cards');
   assert.equal(p2pHost.stockCount, 31, 'Remaining stock must be 31 cards after opening upcard');
+  assert.equal(p2pSpec.stockCount, 31, 'Spectator must sync live stockCount from host');
+  assert.equal(p2pSpec.handCount, 0, 'Spectator must never see private hands');
+  assert.equal(specDiscard, hostDiscard, 'Spectator must render identical public discard pile');
 
   // ---- 4. Standalone offline.html (file://) smoke ----
   const offUrl = 'file:///' + join(rootDir, 'offline.html').replaceAll('\\', '/');
@@ -257,8 +292,8 @@ try {
   assert.equal(offCards, 10, 'offline.html must render 10 playable cards via file://');
 
   assert.equal(errors.length, 0, 'Browser errors detected:\n' + errors.join('\n'));
-  console.log(`PASS e2e-edge: desktop(1280x800)=0px, mobile(390x844)=${mOverflow0}px, 4-tabs-keep-sel=OK, opp-pick-matrix=1, qr-svg=${qrCheck.w}x${qrCheck.h}, big-gin/undo/fwd/io=OK, p2p-dual-tab=OK, offline-file=OK, errors=0`);
-  desk.client.close(); mob.client.close(); host.client.close(); guest.client.close(); off.client.close();
+  console.log(`PASS e2e-edge: desktop(1280x800)=0px, mobile(390x844)=${mOverflow0}px, mob-toolbar>=44px=OK, knock-auto-sel=OK, 4-tabs-keep-sel=OK, opp-pick-matrix=1, qr-svg=${qrCheck.w}x${qrCheck.h}, big-gin/undo/fwd/io=OK, p2p-dual-tab+spectator=OK, offline-file=OK, errors=0`);
+  desk.client.close(); mob.client.close(); host.client.close(); guest.client.close(); spec.client.close(); off.client.close();
 } catch (err) {
   console.error('FAIL e2e-edge:', err);
   process.exitCode = 1;
