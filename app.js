@@ -175,7 +175,11 @@
   function seatName(seat) {
     if (playMode === 'solo') return seat === 0 ? t('you') : `${t('ai')} Lv.${seats[1].level}`;
     if (playMode === 'p2p') {
-      if (mySeat === seat) return t('you');
+      if (mySeat === seat) {
+        return currentLang.startsWith('zh') || currentLang === 'ja'
+          ? `${t('seatLabel', { n: seat + 1 })}（${t('you')}）`
+          : `${t('seatLabel', { n: seat + 1 })} (${t('you')})`;
+      }
       if (p2pPeerAiTakeover[seat] || seats[seat].type === 'ai') return `${t('ai')} Lv.${seats[seat].level}`;
       return t('seatLabel', { n: seat + 1 });
     }
@@ -279,6 +283,8 @@
     if (shareBtn) { shareBtn.title = t('share'); shareBtn.setAttribute('aria-label', t('share')); }
     const helpBtn = $('help');
     if (helpBtn) { helpBtn.title = t('help'); helpBtn.setAttribute('aria-label', t('help')); }
+    const resCloseBtn = $('resultCloseBtn');
+    if (resCloseBtn) { resCloseBtn.title = t('close'); resCloseBtn.setAttribute('aria-label', t('close')); }
 
     renderAll();
   }
@@ -1158,6 +1164,7 @@
     if (!allowed) {
       tag.textContent = t('evalLocked');
       tag.className = 'status-pill';
+      tag.setAttribute('aria-pressed', 'false');
       body.replaceChildren();
       const p = document.createElement('p');
       p.className = 'eval-empty';
@@ -1170,6 +1177,7 @@
     if (!evalEnabled) {
       tag.textContent = t('evalOff');
       tag.className = 'status-pill';
+      tag.setAttribute('aria-pressed', 'false');
       body.replaceChildren();
       const p = document.createElement('p');
       p.className = 'eval-empty';
@@ -1183,6 +1191,7 @@
     if (viewer === -1 || game.phase === 'ended') {
       tag.textContent = t('evalOn');
       tag.className = 'status-pill on';
+      tag.setAttribute('aria-pressed', 'true');
       body.replaceChildren();
       mobBar.hidden = true;
       return;
@@ -1190,6 +1199,7 @@
 
     tag.textContent = t('evalOn');
     tag.className = 'status-pill on';
+    tag.setAttribute('aria-pressed', 'true');
     const vis = viewForSeat(viewer);
     const ev = A.evaluateState(vis, seats[1 - viewer].level || 4);
 
@@ -1848,11 +1858,13 @@
     // Right column toolbar
     $('undoBtn').onclick = requestUndo;
     $('redoBtn').onclick = doForward;
-    $('evalToggleBtn').onclick = () => {
+    const toggleEval = () => {
       if (!isEvalAllowedHere()) { showToast(t('evalLocked')); return; }
       evalEnabled = !evalEnabled;
       renderEvalPanel();
     };
+    $('evalToggleBtn').onclick = toggleEval;
+    $('evalStatusTag').onclick = toggleEval;
     const disarmNewRound = () => {
       if (newRoundArmTimer) { clearTimeout(newRoundArmTimer); newRoundArmTimer = null; }
       const b = $('newRoundBtn');
@@ -1873,6 +1885,7 @@
     };
     $('resultNextBtn').onclick = () => startNewRound();
     $('resultReplayBtn').onclick = () => { $('roundResult').hidden = true; };
+    $('resultCloseBtn').onclick = () => { $('roundResult').hidden = true; };
     $('modeBtn').onclick = () => {
       renderSeatConfigUI();
       $('assistPolicySelect').value = prefs.assistPolicy || 'all';

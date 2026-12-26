@@ -70,3 +70,10 @@ node C:\projects\webApp\webapp-kit\tools\publish-app.mjs gin-rummy --sync
 - **出牌流暢度與防呆（R099）**：11 張牌可 Knock／Gin 時常駐顯示 `#knockBtn`／`#ginBtn`（未選對牌時首點自動預選最佳牌並 Toast 提示確認）；新增桌機雙擊手牌直接棄牌；修正 `#sortBtn` 支援 `custom` 標籤並保存偏好；為 `#resetScoreBtn` 與局中 `#newRoundBtn` 加上兩段式防誤觸確認。
 - **80/20 減法與賣點曝光**：移除 `#modeDialog` 重複的外觀設定（統一收在 `?` `#helpDialog`），將 10 題策略殘局 `#puzzleBtn` 移至牌桌頂部 `.table-meta-bar` 顯眼位置。
 - **驗證全過**：`offline.mjs`、`verify.mjs`（16/16）、`test-differential.mjs`、`test-properties.mjs`、`test-crypto-p2p.mjs`、`state-test.mjs`（1000 games, 0 errors）、`stability-lint.mjs`（0 error / 0 warn）、`stability-smoke.mjs`（5/5 gates）、`test-e2e-edge.mjs`（含手機工具列 ≥44px、Knock 自動預選與三視窗 P2P 觀戰同步實測，0 errors）。
+
+## 2026-12-27 `POKER-GAME-SPEC.md` 版面與互動規範對齊
+- **桌機 `>= 960px` 左側 100% 全滿屏大牌桌**：參照 `tripeaks-solitaire` 以 CSS Grid ＋ `.workspace { display: contents }` 將 `.topbar` 收進右側欄（`308px–344px`）最上方（`side-toolbar`、`pane-side` 依序往下排列），零重複 DOM id，手機 `<= 959px` 維持精簡頂列＋滿版牌桌＋底部 4 分頁；`.table-felt` 改採 `container-type: inline-size` 自適應放大牌面（`1280×800` 實測手牌寬 `71px`、中央牌堆 `101px`、0px 溢出）。
+- **多人座位標籤一致化**：2 人 P2P 模式玩家端改標示「座位 1（你）」／「Seat 1 (You)」與對手「座位 2」／「Seat 2」對齊（表頭／計分板／紀錄／結算共用 `seatName()`）。
+- **指標事件隔離（Pointer-Events Isolation）**：純裝飾牌面層（`.stock-back`、`.stock-count`、`.pile-card-wrap`、`.discard-empty`、`.pile-label`、`.pile-sub`、`.pcard-svg`、`.seat-backs`）補齊 `pointer-events: none`，並於 E2E 納入 `elementFromPoint` 驗證。
+- **消滅偽按鈕與結算 `×` 關閉鍵**：將 `#evalStatusTag` 由 `<span>` 改為真正可點擊切換的 `<button aria-pressed>`（同步切換評估開關與文字，鎖定時顯示 Toast）；於 `#roundResult .result-card` 右上角新增 `#resultCloseBtn`（`×`，支援 RTL `inset-inline-end` 與多語系 `t('close')`）讓玩家可關閉彈窗檢視殘局。
+- **驗證全過**：`offline.mjs`、`verify.mjs`（16/16）、`stability-lint.mjs`（0 error / 0 warn）、`test-e2e-edge.mjs`（`desktop(1280x800)=0px/full-height/cardW=71px/pileW=101px`, `mobile(390x844)=0px`, `eval-pill-toggle=OK`, `result-close-x=OK`, `seat-label-you=OK`, `hit-test=OK`, `errors=0`）。
