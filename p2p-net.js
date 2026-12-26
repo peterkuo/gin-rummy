@@ -311,8 +311,18 @@
       for (const [, entry] of this.conns) {
         if (!entry.open) continue;
         if (filterRole && entry.role !== filterRole) continue;
-        if (entry.role === 'spectator' && root.MentalPoker) {
-          const safe = root.MentalPoker.sanitizeForSpectator(msg);
+        if (entry.role === 'spectator') {
+          let safe = msg;
+          if (root.MentalPoker) {
+            safe = root.MentalPoker.sanitizeForSpectator(msg);
+          } else if (msg && (
+            (msg.type === 'mp_card_key' && msg.scope !== 'public') ||
+            msg.type === 'mp_hand_private' ||
+            msg.type === 'mp_key_handover' ||
+            (msg.type === 'mp_proof' && msg.ended === false)
+          )) {
+            safe = null;
+          }
           if (!safe) continue;
           entry.send(safe);
         } else {

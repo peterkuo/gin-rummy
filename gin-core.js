@@ -65,8 +65,9 @@
     const aceHighLow = Boolean(r.aceHighLow);
     const bigGin = r.bigGin === undefined ? true : Boolean(r.bigGin);
     const undercutBonus = Number(r.undercutBonus) === 10 ? 10 : 25;
-    const targetRaw = Number(r.targetScore);
-    const targetScore = [0, 50, 100].includes(targetRaw) ? targetRaw : 100;
+    const rawT = r.targetScore;
+    const targetRaw = (typeof rawT === 'number' || (typeof rawT === 'string' && rawT.trim() !== '')) ? Number(rawT) : NaN;
+    const targetScore = (Number.isInteger(targetRaw) && (targetRaw === 0 || targetRaw === 50 || targetRaw === 100)) ? targetRaw : 100;
     return { variant, aceHighLow, bigGin, undercutBonus, targetScore };
   }
 
@@ -92,7 +93,7 @@
   function computeKnockLimit(rules, upcard) {
     const r = normalizeRules(rules);
     if (r.variant === 'straight') return 0;
-    if (r.variant === 'oklahoma' && upcard != null && upcard >= 0 && upcard <= 51) {
+    if (r.variant === 'oklahoma' && Number.isInteger(upcard) && upcard >= 0 && upcard <= 51) {
       return Math.min(10, faceOf(upcard) + 1); // A=1, 2-9=face, 10/J/Q/K=10
     }
     return 10;
@@ -100,7 +101,7 @@
 
   function isOklahomaSpadeDouble(rules, upcard) {
     const r = normalizeRules(rules);
-    return r.variant === 'oklahoma' && upcard != null && upcard >= 0 && suitOf(upcard) === 3;
+    return r.variant === 'oklahoma' && Number.isInteger(upcard) && upcard >= 0 && upcard <= 51 && suitOf(upcard) === 3;
   }
 
   // ---------- Deterministic Seeded PRNG (Mulberry32) ----------
@@ -544,6 +545,9 @@
     return {
       rules,
       seed,
+      seq: Number.isInteger(o.seq) && o.seq >= 0 ? o.seq : 0,
+      controllerEpoch: Number.isInteger(o.controllerEpoch) && o.controllerEpoch >= 0 ? o.controllerEpoch : 0,
+      processedReqIds: Array.isArray(o.processedReqIds) ? o.processedReqIds.slice(-200) : [],
       dealer,
       turn: o.turn != null ? o.turn : nonDealer,
       phase: o.phase || 'first_draw', // 'first_draw' | 'draw' | 'discard' | 'ended'
@@ -578,9 +582,12 @@
   }
 
   function cloneState(s) {
-    return {
+    const out = {
       rules: Object.assign({}, s.rules),
       seed: s.seed,
+      seq: Number.isInteger(s.seq) && s.seq >= 0 ? s.seq : 0,
+      controllerEpoch: Number.isInteger(s.controllerEpoch) && s.controllerEpoch >= 0 ? s.controllerEpoch : 0,
+      processedReqIds: Array.isArray(s.processedReqIds) ? s.processedReqIds.slice(-200) : [],
       dealer: s.dealer,
       turn: s.turn,
       phase: s.phase,
@@ -597,8 +604,10 @@
       discardedBy: [s.discardedBy[0].slice(), s.discardedBy[1].slice()],
       actions: s.actions.map(a => Object.assign({}, a)),
       result: s.result ? JSON.parse(JSON.stringify(s.result)) : null,
-      initialSnapshot: s.initialSnapshot
+      initialSnapshot: s.initialSnapshot ? JSON.parse(JSON.stringify(s.initialSnapshot)) : null
     };
+    if (s.puzzleId !== undefined) out.puzzleId = s.puzzleId;
+    return out;
   }
 
   function getLegalActions(state, seat) {
@@ -643,12 +652,10 @@
 
   function finalizeRound(state, payload) {
     const mult = state.isSpadeDouble ? 2 : 1;
-    const knocker = payload.knocker;
-    const defender = 1 - knocker;
-    const kSol = payload.kSol;
-    const dSol = solveBestMelds(state.hands[defender], state.rules);
 
     if (payload.reason === 'wall') {
+      const s0 = solveBestMelds(state.hands[0], state.rules);
+      const s1 = solveBestMelds(state.hands[1], state.rules);
       state.phase = 'ended';
       state.result = {
         reason: 'wall',
@@ -658,15 +665,20 @@
         scores: [0, 0],
         basePoints: 0,
         bonusPoints: 0,
-        melds: [solveBestMelds(state.hands[0], state.rules).melds, solveBestMelds(state.hands[1], state.rules).melds],
-        deadwood: [solveBestMelds(state.hands[0], state.rules).deadwood, solveBestMelds(state.hands[1], state.rules).deadwood],
-        deadwoodPoints: [solveBestMelds(state.hands[0], state.rules).deadwoodPoints, solveBestMelds(state.hands[1], state.rules).deadwoodPoints],
+        melds: [s0.melds, s1.melds],
+        deadwood: [s0.deadwood, s1.deadwood],
+        deadwoodPoints: [s0.deadwoodPoints, s1.deadwoodPoints],
         layoffs: [],
         finalHands: [state.hands[0].slice(), state.hands[1].slice()],
         discardCard: payload.discardCard != null ? payload.discardCard : null
       };
       return state;
     }
+
+    const knocker = payload.knocker;
+    const defender = 1 - knocker;
+    const kSol = payload.kSol;
+    const dSol = solveBestMelds(state.hands[defender], state.rules);
 
     if (payload.reason === 'big_gin') {
       const base = dSol.deadwoodPoints;
@@ -784,7 +796,33 @@
     return state;
   }
 
+  function markTransition(next, action) {
+    next.seq = (Number.isInteger(next.seq) && next.seq >= 0 ? next.seq : 0) + 1;
+    if (action && typeof action.reqId === 'string' && action.reqId.length > 0) {
+      if (!Array.isArray(next.processedReqIds)) next.processedReqIds = [];
+      next.processedReqIds.push(action.reqId);
+      if (next.processedReqIds.length > 200) next.processedReqIds.splice(0, next.processedReqIds.length - 200);
+    }
+    return next;
+  }
+
   function applyAction(state, seat, action, opts) {
+    // Idempotency, stale seq, and stale controllerEpoch guards MUST run before ended/turn checks.
+    const curSeq = Number.isInteger(state.seq) && state.seq >= 0 ? state.seq : 0;
+    const curEpoch = Number.isInteger(state.controllerEpoch) && state.controllerEpoch >= 0 ? state.controllerEpoch : 0;
+    if (action && typeof action === 'object') {
+      if (typeof action.reqId === 'string' && action.reqId.length > 0 &&
+          Array.isArray(state.processedReqIds) && state.processedReqIds.includes(action.reqId)) {
+        return state;
+      }
+      if (typeof action.seq === 'number' && Number.isFinite(action.seq) && action.seq < curSeq) {
+        return state;
+      }
+      if (typeof action.controllerEpoch === 'number' && Number.isFinite(action.controllerEpoch) && action.controllerEpoch < curEpoch) {
+        return state;
+      }
+    }
+
     if (state.phase === 'ended') throw new Error('Game already ended');
     if (state.turn !== seat) throw new Error('Not seat ' + seat + ' turn');
     if (!action || !action.type) throw new Error('Invalid action');
@@ -803,7 +841,7 @@
         next.phase = 'first_draw';
       }
       next.actions.push({ seat, type: 'pass_upcard', card: top != null ? top : -1 });
-      return next;
+      return markTransition(next, action);
     }
 
     if (action.type === 'draw_stock') {
@@ -813,28 +851,34 @@
         throw new Error('Not in draw phase');
       }
       if (next.stock.length <= 2) throw new Error('Stock exhausted (wall limit reached)');
-      const drawn = opts && opts.forcedCard != null ? opts.forcedCard : next.stock.pop();
+      let drawn;
       if (opts && opts.forcedCard != null) {
+        drawn = opts.forcedCard;
         const idx = next.stock.indexOf(drawn);
-        if (idx !== -1) next.stock.splice(idx, 1);
+        if (idx === -1) throw new Error('Forced stock card not available: ' + drawn);
+        next.stock.splice(idx, 1);
+      } else {
+        drawn = next.stock.pop();
       }
       hand.push(drawn);
       next.justPickedDiscard = null;
       next.phase = 'discard';
       next.actions.push({ seat, type: 'draw_stock', card: drawn });
-      return next;
+      return markTransition(next, action);
     }
 
     if (action.type === 'take_discard') {
       if (next.phase !== 'first_draw' && next.phase !== 'draw') throw new Error('Not in draw phase');
       if (!next.discardPile.length) throw new Error('Discard pile empty');
+      const top = next.discardPile[next.discardPile.length - 1];
+      if (typeof action.card === 'number' && action.card !== top) throw new Error('Discard card mismatch');
       const picked = next.discardPile.pop();
       hand.push(picked);
       next.justPickedDiscard = picked;
       next.pickedUpcards[seat].push(picked);
       next.phase = 'discard';
       next.actions.push({ seat, type: 'take_discard', card: picked });
-      return next;
+      return markTransition(next, action);
     }
 
     if (action.type === 'big_gin') {
@@ -842,7 +886,7 @@
       if (!canBigGin(hand, next.rules)) throw new Error('Cannot declare Big Gin');
       const kSol = solveBestMelds(hand, next.rules);
       next.actions.push({ seat, type: 'big_gin' });
-      return finalizeRound(next, { reason: 'big_gin', knocker: seat, kSol });
+      return markTransition(finalizeRound(next, { reason: 'big_gin', knocker: seat, kSol }), action);
     }
 
     if (action.type === 'discard' || action.type === 'knock' || action.type === 'gin') {
@@ -864,7 +908,7 @@
         next.discardedBy[seat].push(card);
         next.justPickedDiscard = null;
         next.actions.push({ seat, type: 'gin', card });
-        return finalizeRound(next, { reason: 'gin', knocker: seat, kSol, discardCard: card });
+        return markTransition(finalizeRound(next, { reason: 'gin', knocker: seat, kSol, discardCard: card }), action);
       }
 
       if (action.type === 'knock') {
@@ -881,10 +925,10 @@
         next.justPickedDiscard = null;
         if (kSol.deadwoodPoints === 0) {
           next.actions.push({ seat, type: 'gin', card });
-          return finalizeRound(next, { reason: 'gin', knocker: seat, kSol, discardCard: card });
+          return markTransition(finalizeRound(next, { reason: 'gin', knocker: seat, kSol, discardCard: card }), action);
         }
         next.actions.push({ seat, type: 'knock', card });
-        return finalizeRound(next, { reason: 'knock', knocker: seat, kSol, discardCard: card });
+        return markTransition(finalizeRound(next, { reason: 'knock', knocker: seat, kSol, discardCard: card }), action);
       }
 
       // Regular discard
@@ -895,11 +939,11 @@
 
       // Wall game check: when stock has <= 2 cards and player discards without knocking -> draw game!
       if (next.stock.length <= 2) {
-        return finalizeRound(next, { reason: 'wall', knocker: null, kSol: null, discardCard: card });
+        return markTransition(finalizeRound(next, { reason: 'wall', knocker: null, kSol: null, discardCard: card }), action);
       }
       next.turn = 1 - seat;
       next.phase = 'draw';
-      return next;
+      return markTransition(next, action);
     }
 
     throw new Error('Unknown action type: ' + action.type);
@@ -910,8 +954,14 @@
     const isSpec = seat !== 0 && seat !== 1;
     const isEnded = state.phase === 'ended';
     const opp = isSpec ? 1 : (1 - seat);
+    const lastRaw = state.actions.length ? Object.assign({}, state.actions[state.actions.length - 1]) : null;
+    if (lastRaw && lastRaw.type === 'draw_stock' && !isEnded && lastRaw.seat !== seat) {
+      lastRaw.card = -1;
+    }
     return {
       rules: Object.assign({}, state.rules),
+      seq: Number.isInteger(state.seq) && state.seq >= 0 ? state.seq : 0,
+      controllerEpoch: Number.isInteger(state.controllerEpoch) && state.controllerEpoch >= 0 ? state.controllerEpoch : 0,
       dealer: state.dealer,
       turn: state.turn,
       phase: state.phase,
@@ -931,9 +981,13 @@
       passedUpcards: [state.passedUpcards[0].slice(), state.passedUpcards[1].slice()],
       discardedBy: [state.discardedBy[0].slice(), state.discardedBy[1].slice()],
       actionCount: state.actions.length,
-      lastAction: state.actions.length ? Object.assign({}, state.actions[state.actions.length - 1]) : null,
+      lastAction: lastRaw,
       result: isEnded && state.result ? JSON.parse(JSON.stringify(state.result)) : null
     };
+  }
+
+  function sanitizeStateForPlayer(state, playerId) {
+    return getVisibleState(state, playerId === 0 || playerId === 1 ? playerId : -1);
   }
 
   // Verify 52-card conservation invariant (used in tests & record loader)
@@ -1012,10 +1066,11 @@
     }
     const rules = decodeRules(meta.rules);
     const seed = Number(meta.seed || 0) >>> 0;
-    const dealer = Number(meta.dealer) === 1 ? 1 : 0;
-    const turn = Number(meta.turn) === 1 ? 1 : 0;
+    const dealer = meta.dealer === '1' ? 1 : 0;
+    const turn = meta.turn === '1' ? 1 : 0;
     const phase = ['first_draw', 'draw', 'discard'].includes(meta.phase) ? meta.phase : 'first_draw';
-    const firstDrawPasses = Number(meta.passes || 0);
+    const passesRaw = Number(meta.passes || 0);
+    const firstDrawPasses = Number.isInteger(passesRaw) && passesRaw >= 0 && passesRaw <= 2 ? passesRaw : 0;
     const h0 = parseCardList(meta.h0);
     const h1 = parseCardList(meta.h1);
     const stock = parseCardList(meta.stock);
@@ -1027,9 +1082,9 @@
 
     for (const al of actionLines) {
       const parts = al.split(/\s+/);
-      const seat = Number(parts[0]);
+      const seat = parts[0] === '0' ? 0 : parts[0] === '1' ? 1 : -1;
       const type = parts[1];
-      if ((seat !== 0 && seat !== 1) || !type) throw new Error('Invalid action line: ' + al);
+      if (seat === -1 || !type) throw new Error('Invalid action line: ' + al);
       if (type === 'pass_upcard' || type === 'big_gin') {
         state = applyAction(state, seat, { type });
       } else {
@@ -1279,7 +1334,7 @@
     isValidSet, checkRun, solveBestMelds, canBigGin,
     canLayoffOntoMeld, applyCardToMeld, computeOptimalLayoffs,
     evaluateDiscards, bestKnockDiscard,
-    createGame, cloneState, getLegalActions, applyAction, getVisibleState,
+    createGame, cloneState, getLegalActions, applyAction, getVisibleState, sanitizeStateForPlayer,
     checkDeckConservation, exportRecord, parseRecord, createGameFromPuzzle
   };
 

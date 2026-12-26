@@ -49,3 +49,17 @@ node C:\projects\webApp\webapp-kit\tools\publish-app.mjs gin-rummy --sync
 1. 冷卻期結束後執行上方一鍵補發布指令，並驗收正式站 HTTPS、兩份清單、Sitemap、手機 QR Code 與 GoatCounter。
 2. 實機確認 iPhone Safari 主畫面安全區／頂部模糊、Android Chrome 四色花色、跨網路 WebRTC P2P 連線與斷線重連視窗。
 3. 未來視玩家回饋評估是否推出 `gin-rummy-master` 特級大師版（強化 L6 與職業級差距）。
+
+## 2026-12-26 七點式穩定性 QA 審查與 1,000 局壓測驗收
+- **狀態機與不變量壓測**：新增 [tools/state-test.mjs](../tools/state-test.mjs) 串接 `webapp-kit/tools/shared-invariants.mjs`，涵蓋 4 組規則變體、10% 重複 `reqId` 冪等、10% 舊 `seq` 亂序丟棄、5% 斷線重連 `controllerEpoch` 切換、每 5 步序列化往返與資訊隔離（含 `lastAction.card` 暗抽牌遮罩與 `seed`/`hands`/`stock`/`initialSnapshot`/`actions`/`processedReqIds` 嚴格移除）、52 張牌守恆、零和整數無 `-0`、終局冪等不拋錯、以及記憶體穩定性檢查 -> `PASS: [gin-rummy] 1000 games, 0 errors`。
+- **最小局部 Diff 修復（8 組／13 項缺陷）**：
+  1. `gin-core.js`：`normalizeRules` / `computeKnockLimit` / `isOklahomaSpadeDouble` / `parseRecord` 擋除 `null`/`''`/`false`/`NaN` falsy 數值穿透。
+  2. `gin-core.js`：`createGame` / `cloneState` / `applyAction` 補齊 `seq`、`controllerEpoch`、`processedReqIds`（上限 200），將冪等／亂序／過期控制權檢查置於 `ended`／`turn` 之前，並補回 `cloneState` 遺失的 `puzzleId` 與深拷貝 `initialSnapshot`。
+  3. `gin-core.js`：`take_discard` 驗牌面一致性；`draw_stock` 的 `forcedCard` 若不在牌堆立即拋錯防重複發牌。
+  4. `gin-core.js`：`finalizeRound` 將 `wall` 流局分支移至 `knocker`/`defender` 計算前，消除 `1 - null` 隱性依賴與重複求解。
+  5. `gin-core.js`：`getVisibleState` 新增 `lastAction.card = -1` 遮罩（阻斷對手與觀戰者窺探 `draw_stock` 暗抽牌），並匯出 `sanitizeStateForPlayer`。
+  6. `p2p-net.js`：`broadcast` 內建觀戰機密黑名單 fallback，避免獨立匯入缺少 `MentalPoker` 全域時跳過過濾。
+  7. `app.js`：P2P 改為房主權威下發脫敏 `sync_state`／`spectator_sync`，客端嚴禁本地修改佔位牌堆快照；房主校驗 `fromPeer === mpSeatPeers[seat]`、擋第二位玩家覆寫席位 1、並阻擋觀戰者處理 `undo_request`/`undo_response`。
+  8. `app.js`：補齊 `stockCount ?? stock.length` 讀取、Undo/Forward 單調遞增 `seq`/`controllerEpoch`、`aiTimer` 綁定 `roundId`/`seq`/`controllerEpoch`、集中式 `cleanup()` + `resetRemoteSeatsToAi()`、`sanitizeScoreBucket` + `roundScoreRecorded` 防重複計分，以及脫敏視角停用 `exportRecord`。
+- **驗證全過**：`offline.mjs`、`state-test.mjs`（1000 games, 0 errors）、`verify.mjs`（16/16）、`stability-lint.mjs`（0 error / 0 warn）、`test-differential.mjs`、`test-properties.mjs`、`test-crypto-p2p.mjs`、`test-e2e-edge.mjs` 全數通過。
+- `[KNOWN_BUGS_CANDIDATE]` 客端或回放使用 `forcedCard`／指定抽牌覆寫牌堆時若僅寫 `if (idx !== -1) stock.splice(idx, 1)`，會在佔位牌池碰撞時靜默重複發牌破壞守恆 -> 必於 `idx === -1` 直接拋錯，P2P 客端改為唯讀同步房主脫敏快照，並同步遮罩 `lastAction.card` 等最後動作中的暗抽牌欄位。
