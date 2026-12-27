@@ -71,6 +71,12 @@ node C:\projects\webApp\webapp-kit\tools\publish-app.mjs gin-rummy --sync
 - **80/20 減法與賣點曝光**：移除 `#modeDialog` 重複的外觀設定（統一收在 `?` `#helpDialog`），將 10 題策略殘局 `#puzzleBtn` 移至牌桌頂部 `.table-meta-bar` 顯眼位置。
 - **驗證全過**：`offline.mjs`、`verify.mjs`（16/16）、`test-differential.mjs`、`test-properties.mjs`、`test-crypto-p2p.mjs`、`state-test.mjs`（1000 games, 0 errors）、`stability-lint.mjs`（0 error / 0 warn）、`stability-smoke.mjs`（5/5 gates）、`test-e2e-edge.mjs`（含手機工具列 ≥44px、Knock 自動預選與三視窗 P2P 觀戰同步實測，0 errors）。
 
+## 2026-12-27 `v004` Wave 2 撲克家族對齊
+- **`R163` 綠絨桌校準護眼主題**：於「？」外觀偏好新增 6 組校準色票＋自訂 `<input type="color">`（自動亮度對比 ≥ 7:1），持久化至 `gin-rummy:v1:prefs`、18 語系完整；深色模式全面 token 化（52 張記牌矩陣、`opp-picked`、`layoff-box`、紅心／方塊 `--suit-red` 與黑桃／梅花 `--ink` 皆自動適配，牌桌撲克牌面維持獨立高對比白卡面）。
+- **`P2P 連線` 入口收斂至 `☰ 模式`「連線大廳」**：單機首屏維持純淨無連線按鈕，`#p2pLobbyBox` 補上「連線大廳」標題並保留完整 SRA 加密發牌與觀戰同步。
+- **桌機可拖拉側欄 ＋ 語言下拉移入「？」（R100）＋ 修復 R151 剪貼簿假成功**：`>= 960px` 新增 `#sideResizer`（`col-resize`、雙擊還原、記憶、夾限 `300px`～`min(50vw, 640px)`）與 `#paneSide` `container-type: inline-size` 縮放；`#language` 移入 `#helpDialog`；`copyText` 改以真實 `execCommand('copy')` 降級與失敗提示；補上 R105 `@media screen { [hidden] }`、R115 `.room-input`、R154 `#appToast` 預設隱藏＋頂部安全區、R161 `t()` 空字串 fallback。
+- **驗收全過**：`offline.mjs` 重建、`verify.mjs`（16/16）、`stability-lint`（0 error / 0 warn）、`stability-smoke`（8/8）、`differential` / `properties` / `crypto-p2p` / `state-test`（1000 games）、`test-e2e-edge.mjs`（errors=0）。
+
 ## 2026-12-27 `POKER-GAME-SPEC.md` 版面與互動規範對齊
 - **桌機 `>= 960px` 左側 100% 全滿屏大牌桌**：參照 `tripeaks-solitaire` 以 CSS Grid ＋ `.workspace { display: contents }` 將 `.topbar` 收進右側欄（`308px–344px`）最上方（`side-toolbar`、`pane-side` 依序往下排列），零重複 DOM id，手機 `<= 959px` 維持精簡頂列＋滿版牌桌＋底部 4 分頁；`.table-felt` 改採 `container-type: inline-size` 自適應放大牌面（`1280×800` 實測手牌寬 `71px`、中央牌堆 `101px`、0px 溢出）。
 - **多人座位標籤一致化**：2 人 P2P 模式玩家端改標示「座位 1（你）」／「Seat 1 (You)」與對手「座位 2」／「Seat 2」對齊（表頭／計分板／紀錄／結算共用 `seatName()`）。
