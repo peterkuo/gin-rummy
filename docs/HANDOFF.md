@@ -83,3 +83,11 @@ node C:\projects\webApp\webapp-kit\tools\publish-app.mjs gin-rummy --sync
 - **指標事件隔離（Pointer-Events Isolation）**：純裝飾牌面層（`.stock-back`、`.stock-count`、`.pile-card-wrap`、`.discard-empty`、`.pile-label`、`.pile-sub`、`.pcard-svg`、`.seat-backs`）補齊 `pointer-events: none`，並於 E2E 納入 `elementFromPoint` 驗證。
 - **消滅偽按鈕與結算 `×` 關閉鍵**：將 `#evalStatusTag` 由 `<span>` 改為真正可點擊切換的 `<button aria-pressed>`（同步切換評估開關與文字，鎖定時顯示 Toast）；於 `#roundResult .result-card` 右上角新增 `#resultCloseBtn`（`×`，支援 RTL `inset-inline-end` 與多語系 `t('close')`）讓玩家可關閉彈窗檢視殘局。
 - **驗證全過**：`offline.mjs`、`verify.mjs`（16/16）、`stability-lint.mjs`（0 error / 0 warn）、`test-e2e-edge.mjs`（`desktop(1280x800)=0px/full-height/cardW=71px/pileW=101px`, `mobile(390x844)=0px`, `eval-pill-toggle=OK`, `result-close-x=OK`, `seat-label-you=OK`, `hit-test=OK`, `errors=0`）。
+
+## 2026-12-29 · wave1 GIN-RUMMY-P1-001
+
+單人前進至歷史末端才交回既有 maybeTriggerAI 判斷下一手。保留中途回看，不改叫牌、出牌、棋力、同機或連線規則。 Chrome 桌機及手機尺寸離線檔、專案測試 16 項通過，靜態檢查無新增錯誤或警告。v005 僅本機預覽，未提交、未發布。
+
+## T5 靜態回測 · v005
+
+已處理 moreapps-id-nonstandard。Chrome 網頁與離線版、專案測試 16 項及 strict 通過。沿用本機候選，未提交、未發布。

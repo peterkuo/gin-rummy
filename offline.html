@@ -1183,7 +1183,8 @@ html[data-felt="linen"] .ms-tag.dw { background: #fae4d4; color: #7a340f; border
 @media (prefers-reduced-motion: reduce) {
   .card-btn, .pile-slot, .seat-chip { transition: none !important; }
 }
-</style>
+
+.table-felt[data-ai-waiting="1"] { cursor: pointer; }</style>
 </head>
 <body>
   <div class="app-shell">
@@ -1567,6 +1568,13 @@ html[data-felt="linen"] .ms-tag.dw { background: #fae4d4; color: #7a340f; border
               <option value="dark" data-text="feltDark">Low-Glare Dark</option>
             </select>
           </label>
+          <label class="field-check"><span data-text="aiSpeed">AI speed</span>
+            <select id="helpAiSpeedSelect" class="ctrl-select">
+              <option value="slow" data-text="speedSlow">Slow (1.4s)</option>
+              <option value="normal" data-text="speedNormal">Normal (0.9s)</option>
+              <option value="fast" data-text="speedFast">Fast (0.45s)</option>
+            </select>
+          </label>
           <label class="switch-row"><input id="helpFourColor" type="checkbox"><span data-text="fourColor">4-Color suits (colorblind-friendly)</span></label>
         </div>
         <div class="shell-theme-group">
@@ -1620,7 +1628,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.</pre></details>
-        <a id="moreAppsLink" class="more-apps-link" href="https://peterkuo.github.io/webApps/" target="_blank" rel="noopener noreferrer" data-text="moreApps">Explore other apps by TaiOne ↗</a>
+        <a id="moreApps" class="more-apps-link" href="https://peterkuo.github.io/webApps/" target="_blank" rel="noopener noreferrer" data-text="moreApps">Explore other apps by TaiOne ↗</a>
       </footer>
     </div>
   </dialog>
@@ -1640,7 +1648,7 @@ SOFTWARE.</pre></details>
   <!-- Non-shifting Top-Layer Manual Popover Toast -->
   <div id="appToast" class="app-toast" popover="manual" role="status" aria-live="polite"></div>
 <script>
-const RELEASE = 'v004';
+const RELEASE = 'v005';
 </script>
 <script>
 'use strict';
@@ -1849,6 +1857,10 @@ const EN = {
   feltLinen: "Warm Linen",
   feltNavy: "Deep Navy",
   feltDark: "Low-Glare Dark",
+  aiSpeed: "AI speed",
+  speedSlow: "Slow (1.4s)",
+  speedNormal: "Normal (0.9s)",
+  speedFast: "Fast (0.45s)",
   fourColor: "4-Color suits (colorblind-friendly)",
   applyStart: "Apply & Start",
   cancel: "Cancel",
@@ -2024,6 +2036,7 @@ const OVERRIDES = {
     ruleUndercut: "反殺獎勵", ruleBigGin: "大拉米 Big Gin（11 張 +31）", ruleAceHighLow: "A 高低雙用（Q-K-A）",
     appearance: "外觀設定", feltTheme: "桌布主題", feltPine: "深松綠絨", feltLinen: "暖麻米色",
     feltNavy: "深海軍藍", feltDark: "低對比暗色", fourColor: "四色花色（色覺友善）",
+    aiSpeed: "電腦出牌速度", speedSlow: "慢（1.4秒）", speedNormal: "適中（0.9秒）", speedFast: "快（0.45秒）",
     applyStart: "套用並開局", cancel: "取消",
     ioHint: "可複製或下載 GIN-RUMMY-RECORD 牌譜文字，或直接貼上既有牌譜還原。",
     copy: "複製", downloadTxt: "下載 .txt", loadRecord: "還原貼上牌譜",
@@ -2167,6 +2180,7 @@ const OVERRIDES = {
     ruleUndercut: "反杀奖励", ruleBigGin: "大拉米 Big Gin（11 张 +31）", ruleAceHighLow: "A 高低双用（Q-K-A）",
     appearance: "外观设置", feltTheme: "桌布主题", feltPine: "深松绿绒", feltLinen: "暖麻米色",
     feltNavy: "深海军蓝", feltDark: "低对比暗色", fourColor: "四色花色（色觉友善）",
+    aiSpeed: "电脑出牌速度", speedSlow: "慢（1.4秒）", speedNormal: "适中（0.9秒）", speedFast: "快（0.45秒）",
     applyStart: "应用并开局", cancel: "取消",
     ioHint: "可复制或下载 GIN-RUMMY-RECORD 牌谱文本，或直接粘贴既有牌谱还原。",
     copy: "复制", downloadTxt: "下载 .txt", loadRecord: "还原粘贴牌谱",
@@ -5730,6 +5744,8 @@ if (typeof module !== 'undefined' && module.exports) {
     if (hf) hf.value = prefs.felt || 'pine';
     const hc = $('helpFourColor');
     if (hc) hc.checked = Boolean(prefs.fourColor);
+    const sp = $('helpAiSpeedSelect');
+    if (sp) sp.value = prefs.aiSpeed || 'normal';
     applyShellTheme();
     applySideWidth(prefs.sideWidth);
   }
@@ -5938,14 +5954,42 @@ if (typeof module !== 'undefined' && module.exports) {
     const expectedRound = roundId;
     const expectedSeq = game.seq || 0;
     const expectedEpoch = game.controllerEpoch || 0;
-    aiTimer = setTimeout(() => {
+    const runMove = () => {
+      aiTimer = null;
+      aiPendingRun = null;
+      setAiWaitingFlag(false);
       if (!game || game.phase === 'ended' || isSanitizedView(game)) return;
       if (roundId !== expectedRound || (game.seq || 0) !== expectedSeq || (game.controllerEpoch || 0) !== expectedEpoch) return;
       if (game.turn !== turnSeat) return;
       const vis = G.getVisibleState(game, turnSeat);
       const act = A.chooseAction(vis, seats[turnSeat].level || 4);
       if (act) commitAction(turnSeat, act);
-    }, 420);
+    };
+    aiPendingRun = runMove;
+    setAiWaitingFlag(true);
+    aiTimer = setTimeout(runMove, currentAiDelay());
+  }
+
+  let aiPendingRun = null;
+  const AI_SPEED_MS = { slow: 1400, normal: 900, fast: 450 };
+  function currentAiDelay() { return AI_SPEED_MS[prefs.aiSpeed] || AI_SPEED_MS.normal; }
+  function setAiWaitingFlag(waiting) {
+    const felt = document.querySelector('.table-felt');
+    if (!felt) return;
+    if (waiting) felt.dataset.aiWaiting = '1';
+    else delete felt.dataset.aiWaiting;
+  }
+  function flushPendingPacing() {
+    if (aiTimer && aiPendingRun) {
+      const fn = aiPendingRun;
+      clearTimeout(aiTimer);
+      aiTimer = null;
+      aiPendingRun = null;
+      setAiWaitingFlag(false);
+      fn();
+      return true;
+    }
+    return false;
   }
 
   // ---------- Undo / Forward (Strict Iron Rule!) ----------
@@ -6031,6 +6075,8 @@ if (typeof module !== 'undefined' && module.exports) {
     hintedCard = null;
     hintedPile = null;
     renderAll();
+    // Resume only at the live end of solo history. Earlier positions stay paused.
+    if (playMode === 'solo' && !redoStack.length) maybeTriggerAI();
   }
 
   // ---------- Rendering ----------
@@ -7510,6 +7556,16 @@ if (typeof module !== 'undefined' && module.exports) {
 
     // Appearance controls in Help (?)
     $('helpFeltSelect').onchange = ev => { prefs.felt = ev.target.value; savePrefs(); applyAppearance(); };
+    if ($('helpAiSpeedSelect')) {
+      $('helpAiSpeedSelect').onchange = ev => { prefs.aiSpeed = ev.target.value; savePrefs(); };
+    }
+    const feltArea = document.querySelector('.table-felt');
+    if (feltArea) {
+      feltArea.addEventListener('click', ev => {
+        if (ev.target.closest('button, a, select, input, .player-hand, .round-result')) return;
+        flushPendingPacing();
+      });
+    }
     $('helpFourColor').onchange = ev => { prefs.fourColor = ev.target.checked; savePrefs(); applyAppearance(); renderAll(); };
     document.querySelectorAll('#helpShellSwatches .shell-swatch').forEach(btn => {
       btn.onclick = () => { prefs.shellTheme = btn.dataset.swatch; savePrefs(); applyShellTheme(); };

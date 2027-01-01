@@ -153,7 +153,7 @@ try {
       handSvgCount: document.querySelectorAll('#playerHand svg.pcard-svg').length,
       undoText: document.getElementById('undoBtn')?.textContent,
       fwdText: document.getElementById('redoBtn')?.textContent,
-      moreAppsHref: document.getElementById('moreAppsLink')?.href,
+      moreAppsHref: document.getElementById('moreApps')?.href,
       evalTagName: document.getElementById('evalStatusTag')?.tagName
     };
   })()`);

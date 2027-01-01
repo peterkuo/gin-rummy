@@ -397,6 +397,8 @@
     if (hf) hf.value = prefs.felt || 'pine';
     const hc = $('helpFourColor');
     if (hc) hc.checked = Boolean(prefs.fourColor);
+    const sp = $('helpAiSpeedSelect');
+    if (sp) sp.value = prefs.aiSpeed || 'normal';
     applyShellTheme();
     applySideWidth(prefs.sideWidth);
   }
@@ -605,14 +607,42 @@
     const expectedRound = roundId;
     const expectedSeq = game.seq || 0;
     const expectedEpoch = game.controllerEpoch || 0;
-    aiTimer = setTimeout(() => {
+    const runMove = () => {
+      aiTimer = null;
+      aiPendingRun = null;
+      setAiWaitingFlag(false);
       if (!game || game.phase === 'ended' || isSanitizedView(game)) return;
       if (roundId !== expectedRound || (game.seq || 0) !== expectedSeq || (game.controllerEpoch || 0) !== expectedEpoch) return;
       if (game.turn !== turnSeat) return;
       const vis = G.getVisibleState(game, turnSeat);
       const act = A.chooseAction(vis, seats[turnSeat].level || 4);
       if (act) commitAction(turnSeat, act);
-    }, 420);
+    };
+    aiPendingRun = runMove;
+    setAiWaitingFlag(true);
+    aiTimer = setTimeout(runMove, currentAiDelay());
+  }
+
+  let aiPendingRun = null;
+  const AI_SPEED_MS = { slow: 1400, normal: 900, fast: 450 };
+  function currentAiDelay() { return AI_SPEED_MS[prefs.aiSpeed] || AI_SPEED_MS.normal; }
+  function setAiWaitingFlag(waiting) {
+    const felt = document.querySelector('.table-felt');
+    if (!felt) return;
+    if (waiting) felt.dataset.aiWaiting = '1';
+    else delete felt.dataset.aiWaiting;
+  }
+  function flushPendingPacing() {
+    if (aiTimer && aiPendingRun) {
+      const fn = aiPendingRun;
+      clearTimeout(aiTimer);
+      aiTimer = null;
+      aiPendingRun = null;
+      setAiWaitingFlag(false);
+      fn();
+      return true;
+    }
+    return false;
   }
 
   // ---------- Undo / Forward (Strict Iron Rule!) ----------
@@ -698,6 +728,8 @@
     hintedCard = null;
     hintedPile = null;
     renderAll();
+    // Resume only at the live end of solo history. Earlier positions stay paused.
+    if (playMode === 'solo' && !redoStack.length) maybeTriggerAI();
   }
 
   // ---------- Rendering ----------
@@ -2177,6 +2209,16 @@
 
     // Appearance controls in Help (?)
     $('helpFeltSelect').onchange = ev => { prefs.felt = ev.target.value; savePrefs(); applyAppearance(); };
+    if ($('helpAiSpeedSelect')) {
+      $('helpAiSpeedSelect').onchange = ev => { prefs.aiSpeed = ev.target.value; savePrefs(); };
+    }
+    const feltArea = document.querySelector('.table-felt');
+    if (feltArea) {
+      feltArea.addEventListener('click', ev => {
+        if (ev.target.closest('button, a, select, input, .player-hand, .round-result')) return;
+        flushPendingPacing();
+      });
+    }
     $('helpFourColor').onchange = ev => { prefs.fourColor = ev.target.checked; savePrefs(); applyAppearance(); renderAll(); };
     document.querySelectorAll('#helpShellSwatches .shell-swatch').forEach(btn => {
       btn.onclick = () => { prefs.shellTheme = btn.dataset.swatch; savePrefs(); applyShellTheme(); };

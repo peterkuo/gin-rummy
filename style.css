@@ -1169,3 +1169,5 @@ html[data-felt="linen"] .ms-tag.dw { background: #fae4d4; color: #7a340f; border
 @media (prefers-reduced-motion: reduce) {
   .card-btn, .pile-slot, .seat-chip { transition: none !important; }
 }
+
+.table-felt[data-ai-waiting="1"] { cursor: pointer; }
